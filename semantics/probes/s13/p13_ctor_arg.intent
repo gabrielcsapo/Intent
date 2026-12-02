@@ -1,0 +1,12 @@
+module p13_ctor_arg
+use console
+
+fn f(x: Int) -> Option[Int]
+= Some("a")
+
+fn main() -> Unit
+  uses console
+= match f(1)
+    case Some(v) then console.write_line("{v + 1}")
+    case None then ()
+  end

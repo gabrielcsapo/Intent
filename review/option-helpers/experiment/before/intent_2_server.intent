@@ -1,0 +1,231 @@
+module server
+use console
+use env
+use int
+use list
+use net
+use option
+use text
+
+-- A small HTTP/1.1 server: server PORT [N]. One request per connection.
+
+type Config = { port: Int, limit: Option[Int] }
+
+-- The head, up to the blank line, and whatever body bytes came with it.
+type Arrival = { head: Text, rest: Text }
+
+type RequestLine = { method: Text, target: Text }
+
+type Header = { name: Text, value: Text }
+
+type Head = { method: Text, target: Text, length: Int }
+
+type Request = { method: Text, target: Text, body: Text }
+
+type Reply = { status: Int, body: Text }
+
+fn parse_args(args: List[Text]) -> Option[Config]
+  example parse_args(["8080"]) == Some(Config { port: 8080, limit: None })
+  example parse_args(["8080", "3"]) == Some(Config { port: 8080, limit: Some(3) })
+  example parse_args(["x"]) == None
+  example parse_args([]) == None
+= match args
+    case [p] then do
+        let port = try int.parse_natural(p)
+        Some(Config { port: port, limit: None })
+      end
+    case [p, n] then do
+        let port = try int.parse_natural(p)
+        let limit = try int.parse_natural(n)
+        Some(Config { port: port, limit: Some(limit) })
+      end
+    case _ then None
+  end
+
+fn cut(t: Text, from: Int, until: Int) -> Text
+= option.unwrap_or(text.slice(t, from, until), "")
+
+-- Reads until the blank line that ends the head; None if the peer stops first.
+fn read_head(conn: net.Conn, buffer: Text, from: Int) -> Option[Arrival]
+  uses net
+= match text.find_from(buffer, "\r\n\r\n", from)
+    case Some(at) then Some(Arrival { head: cut(buffer, 0, at), rest: cut(buffer, at + 4, text.byte_length(buffer)) })
+    case None then
+      match net.read(conn, 4096)
+        case Ok(chunk) then
+          if chunk == ""
+          then None
+          else read_head(conn, buffer ++ chunk, int.max(0, text.byte_length(buffer) - 3))
+        case Err(_) then None
+      end
+  end
+
+-- Reads until there are at least wanted bytes; None if the peer stops first.
+fn read_body(conn: net.Conn, have: Text, wanted: Int) -> Option[Text]
+  uses net
+= if text.byte_length(have) >= wanted
+  then text.slice(have, 0, wanted)
+  else
+    match net.read(conn, 65536)
+      case Ok(chunk) then if chunk == "" then None else read_body(conn, have ++ chunk, wanted)
+      case Err(_) then None
+    end
+
+fn parse_request_line(first_line: Text) -> Option[RequestLine]
+  example parse_request_line("GET / HTTP/1.1") == Some(RequestLine { method: "GET", target: "/" })
+  example parse_request_line("GET  / HTTP/1.1") == None
+  example parse_request_line("GET / HTTP/2") == None
+  example parse_request_line("GET /") == None
+= match text.split(first_line, " ")
+    case [m, t, v] then
+      if (m != "" and t != "") and text.starts_with(v, "HTTP/1.")
+      then Some(RequestLine { method: m, target: t })
+      else None
+    case _ then None
+  end
+
+-- Every header line, or None when one has no ':'.
+fn header_pairs(lines: List[Text]) -> Option[List[Header]]
+  example header_pairs(["Host: x", "A:b "]) == Some([Header { name: "host", value: "x" }, Header { name: "a", value: "b" }])
+  example header_pairs(["Host x"]) == None
+= match lines
+    case [] then Some([])
+    case [first_line, ..others] then do
+        let pair = try text.split_once(first_line, ":")
+        let later = try header_pairs(others)
+        Some([Header { name: text.ascii_lower(pair.before), value: text.trim(pair.after) }] ++ later)
+      end
+  end
+
+-- 0 without the header; None when its value is not a non-negative integer.
+fn content_length(headers: List[Header]) -> Option[Int]
+  example content_length([]) == Some(0)
+  example content_length([Header { name: "content-length", value: "12" }]) == Some(12)
+  example content_length([Header { name: "content-length", value: "-1" }]) == None
+= match list.find(headers, fn (h: Header) -> Bool = h.name == "content-length")
+    case Some(h) then int.parse_natural(h.value)
+    case None then Some(0)
+  end
+
+fn parse_head(head_text: Text) -> Option[Head]
+  example parse_head("POST /echo HTTP/1.1\r\nContent-Length: 3") == Some(Head { method: "POST", target: "/echo", length: 3 })
+  example parse_head("") == None
+= match text.split(head_text, "\r\n")
+    case [] then None
+    case [first_line, ..others] then do
+        let line = try parse_request_line(first_line)
+        let headers = try header_pairs(others)
+        let length = try content_length(headers)
+        Some(Head { method: line.method, target: line.target, length: length })
+      end
+  end
+
+fn receive(conn: net.Conn) -> Option[Request]
+  uses net
+= do
+    let arrival = try read_head(conn, "", 0)
+    let head = try parse_head(arrival.head)
+    let body = try read_body(conn, arrival.rest, head.length)
+    Some(Request { method: head.method, target: head.target, body: body })
+  end
+
+fn not_found(target: Text) -> Reply
+= Reply { status: 404, body: "not found: {target}\n" }
+
+fn get_route(target: Text) -> Reply
+  example get_route("/") == Reply { status: 200, body: "hello\n" }
+  example get_route("/hello/ann") == Reply { status: 200, body: "hello, ann\n" }
+  example get_route("/nope") == Reply { status: 404, body: "not found: /nope\n" }
+= if target == "/"
+  then Reply { status: 200, body: "hello\n" }
+  else
+    match text.strip_prefix(target, "/hello/")
+      case Some(who) then Reply { status: 200, body: "hello, {who}\n" }
+      case None then not_found(target)
+    end
+
+fn route(r: Request) -> Reply
+  example route(Request { method: "POST", target: "/echo", body: "hi" }) == Reply { status: 200, body: "hi" }
+  example route(Request { method: "PUT", target: "/", body: "" }) == Reply { status: 405, body: "method not allowed\n" }
+= if r.method == "GET"
+  then get_route(r.target)
+  else if r.method == "POST"
+  then (if r.target == "/echo" then Reply { status: 200, body: r.body } else not_found(r.target))
+  else Reply { status: 405, body: "method not allowed\n" }
+
+const bad_request: Reply = Reply { status: 400, body: "bad request\n" }
+
+fn reason(status: Int) -> Text
+  example reason(404) == "Not Found"
+= match status
+    case 200 then "OK"
+    case 400 then "Bad Request"
+    case 404 then "Not Found"
+    case _ then "Method Not Allowed"
+  end
+
+fn render(reply: Reply) -> Text
+  example render(Reply { status: 200, body: "hi" }) == "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi"
+= "HTTP/1.1 {reply.status} {reason(reply.status)}\r\ncontent-type: text/plain\r\ncontent-length: {text.byte_length(reply.body)}\r\nconnection: close\r\n\r\n{reply.body}"
+
+fn handle(conn: net.Conn) -> Unit
+  uses console, net
+= do
+    let outcome = receive(conn)
+    let reply = match outcome
+        case Some(r) then route(r)
+        case None then bad_request
+      end
+    let log_line = match outcome
+        case Some(r) then "{reply.status} {r.method} {r.target}"
+        case None then "400 - -"
+      end
+    let _ = net.write(conn, render(reply))
+    net.close(conn)
+    console.write_line(log_line)
+  end
+
+fn accept_one(listener: net.Listener) -> Unit
+  uses console, net
+= match net.accept(listener)
+    case Ok(conn) then handle(conn)
+    case Err(why) then console.error_line("server: {why}")
+  end
+
+-- Serves the connections left, or forever with no limit.
+fn serve(listener: net.Listener, remaining: Option[Int]) -> Int
+  uses console, net
+= match remaining
+    case Some(0) then 0
+    case Some(n) then do
+        accept_one(listener)
+        serve(listener, Some(n - 1))
+      end
+    case None then do
+        accept_one(listener)
+        serve(listener, None)
+      end
+  end
+
+fn start(config: Config) -> Int
+  uses console, net
+= match net.listen(config.port)
+    case Ok(listener) then serve(listener, config.limit)
+    case Err(why) then do
+        console.error_line("server: {why}")
+        1
+      end
+  end
+
+fn main() -> Int
+  uses console, env, net
+= do
+    let args = env.args()
+    match parse_args(args)
+      case Some(config) then start(config)
+      case None then do
+          console.error_line("usage: server PORT [N]")
+          2
+        end
+    end
+  end

@@ -1,0 +1,13 @@
+-- rule: S19 every recursion says why it finishes
+-- count calls itself with nothing that shows the calls end, so the checker rejects it
+-- before it runs: a recursion has a 'decreases', or says 'uses forever'.
+-- expect check-error: 'count' calls itself, so it must say why it finishes
+module s19_recursion_says_why_it_finishes
+use console
+
+fn count(n: Int) -> Int
+= if n == 0 then 0 else 1 + count(n - 1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{count(3)}")

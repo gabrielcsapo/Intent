@@ -1,0 +1,6 @@
+module p21_range
+use console
+
+fn main() -> Unit
+  uses console
+= for i in "a" ..< 3 do console.write_line("{i}") end

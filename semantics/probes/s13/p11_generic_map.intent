@@ -1,0 +1,8 @@
+module p11_generic_map
+use console
+
+use list
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.map([1, 2], fn (t: Text) -> Int = 1)}")

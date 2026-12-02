@@ -1,0 +1,21 @@
+-- rule: S17 list.par_map counts the memory its items hold in list order
+-- The list holds 1 GB of text, so the second item's 0.8 GB of work (1.2 GB at its peak) would
+-- hold more than 2 GB at once. list.map and list.par_map fail the same way at that item.
+-- expect stdout: start
+-- expect exit: 1
+-- expect stderr-has: out of memory in 'text.repeat'
+module s17_par_map_near_the_cap
+use console
+use list
+use text
+
+fn work(t: Text) -> Int
+= if text.byte_length(t) > 10 then 0 else text.byte_length(text.repeat("ab", 400000000))
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("start")
+    let big = text.repeat("ab", 500000000)
+    console.write_line("{list.sum(list.par_map([big, "small"], work))}")
+  end

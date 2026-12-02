@@ -1,0 +1,17 @@
+-- rule: S19 every recursion says why it finishes
+-- even and odd call each other, so they are one recursion group, and each must say why it
+-- finishes.
+-- expect check-error: 'even' calls 'odd', which calls it back, so it must say why it finishes
+module s19_mutual_recursion_says_why
+use console
+
+fn even(n: Int) -> Bool
+= if n == 0 then true else odd(n - 1)
+
+fn odd(n: Int) -> Bool
+  decreases n
+= if n == 0 then false else even(n - 1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{even(4)}")

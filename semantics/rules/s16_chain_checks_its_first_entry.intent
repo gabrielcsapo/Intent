@@ -1,0 +1,29 @@
+-- rule: S16 a chain of last-step calls checks a function's contracts once
+-- step's requires breaks at n == 3, but only on a call the chain makes back into step, which
+-- is step's own work, as a call to itself would be. Its ensures is checked once, on the
+-- final result, with the parameters of the call that entered the chain, so the report
+-- names n = 5. They use forever because since S19 only forever code keeps such a chain flat;
+-- elsewhere walk's call into step would be a fresh call and check its requires.
+-- expect stdout: start
+-- expect exit: 1
+-- expect stderr-has: ensures 'step' broken: ensures result == n
+-- expect stderr-has: n = 5
+module s16_chain_checks_its_first_entry
+use console
+
+fn step(n: Int, k: (fn(Int) -> Int uses forever)) -> Int
+  uses forever
+  requires n != 3
+  ensures result == n
+= if n == 0 then 0 else k(n - 1)
+
+fn walk(n: Int) -> Int
+  uses forever
+= step(n, walk)
+
+fn main() -> Unit
+  uses console, forever
+= do
+    console.write_line("start")
+    console.write_line("{walk(5)}")
+  end

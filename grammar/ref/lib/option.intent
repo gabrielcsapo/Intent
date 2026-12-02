@@ -1,0 +1,71 @@
+module option
+
+-- Option itself, Some(value) | None, is a core type: every module can fail softly.
+-- Each helper here has a law, so the match it stands for and the call are one program
+-- to the hash. The call is the spelling to write.
+
+fn unwrap_or[T](o: Option[T], fallback: T) -> T
+  example unwrap_or(Some(3), 0) == 3
+  example unwrap_or(None, 0) == 0
+= match o
+    case Some(v) then v
+    case None then fallback
+  end
+
+-- Changes the value inside, if there is one.
+fn map[T, U](o: Option[T], f: fn(T) -> U) -> Option[U]
+  example map(Some(3), fn (x: Int) -> Int = x * 10) == Some(30)
+  example map(None, fn (x: Int) -> Int = x * 10) == None
+= match o
+    case Some(x) then Some(f(x))
+    case None then None
+  end
+
+-- Goes on to a step that can itself give None.
+fn and_then[T, U](o: Option[T], f: fn(T) -> Option[U]) -> Option[U]
+  example and_then(Some(3), fn (x: Int) -> Option[Int] = if x > 0 then Some(x - 1) else None)
+    == Some(2)
+  example and_then(Some(0), fn (x: Int) -> Option[Int] = if x > 0 then Some(x - 1) else None)
+    == None
+  example and_then(None, fn (x: Int) -> Option[Int] = Some(x)) == None
+= match o
+    case Some(x) then f(x)
+    case None then None
+  end
+
+-- Some(v) becomes Ok(v), and None becomes Err(error), for use with 'try'.
+fn ok_or[T, E](o: Option[T], error: E) -> Result[T, E]
+  example ok_or(Some(3), "missing") == Ok(3)
+  example ok_or(None, "missing") == Err("missing")
+= match o
+    case Some(x) then Ok(x)
+    case None then Err(error)
+  end
+
+law unwrap_or_match[T](o: Option[T], fallback: T)
+= unwrap_or(o, fallback)
+  == (match o
+      case Some(v) then v
+      case None then fallback
+    end)
+
+law map_match[T, U](o: Option[T], f: fn(T) -> U)
+= map(o, f)
+  == (match o
+      case Some(x) then Some(f(x))
+      case None then None
+    end)
+
+law and_then_match[T, U](o: Option[T], f: fn(T) -> Option[U])
+= and_then(o, f)
+  == (match o
+      case Some(x) then f(x)
+      case None then None
+    end)
+
+law ok_or_match[T, E](o: Option[T], error: E)
+= ok_or(o, error)
+  == (match o
+      case Some(x) then Ok(x)
+      case None then Err(error)
+    end)

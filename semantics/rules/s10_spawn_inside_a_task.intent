@@ -1,0 +1,40 @@
+-- rule: S10 tasks take turns at effects
+-- Ids go by spawn order across the whole program, so a task started inside another
+-- task takes its turn in a fixed place too.
+-- expect stdout: inner 0
+-- expect stdout: main 0
+-- expect stdout: outer 0
+-- expect stdout: inner 1
+-- expect stdout: main 1
+-- expect stdout: outer 1
+-- expect stdout: outer got 2
+-- expect stdout: done
+module s10_spawn_inside_a_task
+use console
+use task
+
+fn say(who: Text, n: Int) -> Int
+  uses console
+= for i in 0 ..< n fold k = 0 do
+    console.write_line("{who} {i}")
+    k + 1
+  end
+
+fn outer() -> Int
+  uses console, task
+= do
+    let inner = task.spawn(fn () -> Int uses console = say("inner", 2))
+    let n = say("outer", 2)
+    let m = task.join(inner)
+    console.write_line("outer got {m}")
+    n + m
+  end
+
+fn main() -> Unit
+  uses console, task
+= do
+    let t = task.spawn(outer)
+    let _ = say("main", 2)
+    let _ = task.join(t)
+    console.write_line("done")
+  end

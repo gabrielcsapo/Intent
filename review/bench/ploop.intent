@@ -1,0 +1,7 @@
+fn collatz(n: Int, steps: Int) -> Int
+  ensures result >= 0
+= if n == 1 then steps else if floor_mod(n, 2) == 0 then collatz(floor_div(n, 2), steps + 1) else collatz(3 * n + 1, steps + 1)
+
+fn total(i: Int, acc: Int) -> Int
+  ensures result >= 0
+= if i == 300000 then acc else total(i + 1, acc + collatz(i, 0))

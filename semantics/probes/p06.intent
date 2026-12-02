@@ -1,0 +1,12 @@
+module p06
+use console
+use int
+use list
+
+fn check(x: Int) -> Int
+  requires int.floor_mod(x, 1000) != 777
+= x
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.sum(list.par_map(0 ..< 200000, check))}")

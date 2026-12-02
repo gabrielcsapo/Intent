@@ -1,0 +1,12 @@
+module p20_list_pattern
+use console
+
+fn f(xs: List[Int]) -> Text
+= match xs
+    case [] then ""
+    case [x, ..rest] then x
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line(f([1]))

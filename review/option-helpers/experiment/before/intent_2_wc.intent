@@ -1,0 +1,143 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+
+-- Which counts to show.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- What reading one file gave.
+type Outcome = Counted(path: Text, counts: Counts) | Missing(path: Text)
+
+const known_flags: List[Text] = ["-l", "-w", "-c"]
+
+fn is_flag(arg: Text) -> Bool
+  example is_flag("-l")
+  example not is_flag("a.txt")
+= text.starts_with(arg, "-")
+
+fn is_unknown_option(arg: Text) -> Bool
+  example is_unknown_option("-x")
+  example not is_unknown_option("-w")
+  example not is_unknown_option("a.txt")
+= is_flag(arg) and not list.contains(known_flags, arg)
+
+fn is_file_arg(arg: Text) -> Bool
+= not is_flag(arg)
+
+-- With no flags, every count; with flags, only the chosen ones.
+fn choose(args: List[Text]) -> Show
+  example choose(["a"]) == Show { lines: true, words: true, bytes: true }
+  example choose(["-c", "a", "-l"]) == Show { lines: true, words: false, bytes: true }
+= do
+    let all_counts = not list.any(args, is_flag)
+    Show {
+      lines: all_counts or list.contains(args, "-l"),
+      words: all_counts or list.contains(args, "-w"),
+      bytes: all_counts or list.contains(args, "-c"),
+    }
+  end
+
+fn shown_count(show: Show) -> Int
+  ensures result >= 0 and result <= 3
+= list.count([show.lines, show.words, show.bytes], fn (on: Bool) -> Bool = on)
+
+fn measure(contents: Text) -> Counts
+  ensures result.bytes == text.byte_length(contents)
+  example measure("one two\n  three\n") == Counts { lines: 2, words: 3, bytes: 16 }
+  example measure("") == Counts { lines: 0, words: 0, bytes: 0 }
+= Counts {
+    lines: text.count(contents, "\n"),
+    words: list.length(text.words(contents)),
+    bytes: text.byte_length(contents),
+  }
+
+fn read_one(path: Text) -> Outcome
+  uses fs
+= match fs.read_text(path)
+    case Ok(contents) then Counted(path, measure(contents))
+    case Err(_) then Missing(path)
+  end
+
+fn read_all(paths: List[Text]) -> List[Outcome]
+  uses fs
+= for path in paths fold read = [] do
+    read ++ [read_one(path)]
+  end
+
+fn counted_of(outcomes: List[Outcome]) -> List[Counts]
+= for o in outcomes fold kept = [] do
+    match o
+      case Counted(_, c) then kept ++ [c]
+      case Missing(_) then kept
+    end
+  end
+
+fn is_missing(o: Outcome) -> Bool
+= o is Missing
+
+fn add_counts(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn sum_counts(all: List[Counts]) -> Counts
+= for c in all fold acc = Counts { lines: 0, words: 0, bytes: 0 } do
+    add_counts(acc, c)
+  end
+
+fn cell_if(on: Bool, n: Int) -> List[Int]
+= if on then [n] else []
+
+-- The chosen counts, each right-aligned to the column width, then the label.
+fn row(show: Show, column: Int, c: Counts, label: Text) -> Text
+  example row(Show { lines: true, words: false, bytes: true }, 3, Counts { lines: 2, words: 3, bytes: 16 }, "a") == "  2  16 a"
+= do
+    let cells = cell_if(show.lines, c.lines) ++ cell_if(show.words, c.words) ++ cell_if(show.bytes, c.bytes)
+    text.join(list.map(cells, fn (n: Int) -> Text = text.pad_left("{n}", column, " ")) ++ [label], " ")
+  end
+
+fn column_width(show: Show, file_count: Int, counted: List[Counts]) -> Int
+  ensures result >= 1
+= if shown_count(show) == 1 and file_count == 1
+  then 1
+  else int.digit_count(list.sum(list.map(counted, fn (c: Counts) -> Int = c.bytes)))
+
+fn count_files(args: List[Text]) -> Int
+  uses console, fs
+= do
+    let show = choose(args)
+    let paths = list.filter(args, is_file_arg)
+    let outcomes = read_all(paths)
+    let counted = counted_of(outcomes)
+    let column = column_width(show, list.length(paths), counted)
+    for o in outcomes do
+      match o
+        case Counted(path, c) then console.write_line(row(show, column, c, path))
+        case Missing(path) then console.error_line("wc: {path}: No such file or directory")
+      end
+    end
+    if list.length(paths) > 1 then console.write_line(row(show, column, sum_counts(counted), "total")) else ()
+    if list.any(outcomes, is_missing) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let args = env.args()
+    match list.find(args, is_unknown_option)
+      case Some(bad) then do
+          console.error_line("wc: unknown option '{bad}'")
+          2
+        end
+      case None then count_files(args)
+    end
+  end
+
+test "sum of no counts is zero"
+= sum_counts([]) == Counts { lines: 0, words: 0, bytes: 0 }

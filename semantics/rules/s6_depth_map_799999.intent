@@ -1,0 +1,15 @@
+-- rule: S6 one depth limit
+-- depth(n) takes 5 levels a call, so 799999 calls is one too many in list.map, on every thread and build.
+-- expect stderr-has: 'depth' nests more than 4000000 levels deep
+-- expect exit: 1
+module s6_depth_map_799999
+use console
+use list
+
+fn depth(n: Int) -> Int
+  decreases n
+= if n == 0 then 0 else 1 + depth(n - 1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.sum(list.map([799999, 1], depth))}")

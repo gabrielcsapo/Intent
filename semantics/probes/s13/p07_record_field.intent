@@ -1,0 +1,12 @@
+module p07_record_field
+use console
+
+type P = { x: Int, y: Int }
+
+fn mkp() -> P
+  uses console
+= P { x: 1, y: "two" }
+
+fn main() -> Unit
+  uses console
+= console.write_line("{mkp().y + 1}")

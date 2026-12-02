@@ -1,0 +1,20 @@
+-- rule: S3 laws must be sound
+-- With a fallback that can't fail, the law and its match are one meaning and one hash.
+-- expect stdout: 1 0
+-- expect same-hash: a s3_law_with_total_fallback.intent b
+module s3_law_with_total_fallback
+use console
+use option
+
+fn a(o: Option[Int]) -> Int
+= option.unwrap_or(o, 0)
+
+fn b(o: Option[Int]) -> Int
+= match o
+    case Some(v) then v
+    case None then 0
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{a(Some(1))} {b(None)}")

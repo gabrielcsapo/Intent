@@ -1,0 +1,10 @@
+module pp
+use console
+use list
+
+fn depth(n: Int) -> Int
+= if n == 0 then 0 else 1 + depth(n - 1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.sum(list.par_map([3200000, 3200000], depth))}")

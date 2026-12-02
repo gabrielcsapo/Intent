@@ -1,0 +1,12 @@
+module clock
+effect
+
+-- For measuring time: never goes backwards.
+extern fn monotonic_ms() -> Int
+  uses clock
+= "intent_clock_monotonic_ms"
+
+-- Milliseconds since 1970.
+extern fn unix_ms() -> Int
+  uses clock
+= "intent_clock_unix_ms"

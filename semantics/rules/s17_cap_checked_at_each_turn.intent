@@ -1,0 +1,40 @@
+-- rule: S17 a task whose count and the others' come to more than the cap fails at its turn
+-- b's first event comes before a holds anything, so b may hold up to 2 GB until its next one.
+-- Both then make 1.2 GB at once. a's event comes first in turn order; at b's next turn the
+-- two come to 2.4 GB, so b fails there, before its event, on every run and build.
+-- expect stdout: a ready
+-- expect stdout: a set
+-- expect stdout: b ready
+-- expect stdout: a holds 1200000000
+-- expect exit: 1
+-- expect stderr-has: out of memory in 'hold': the program would hold
+-- expect stderr-has: a program may hold 2048 MB (rule S17)
+module s17_cap_checked_at_each_turn
+use console
+use list
+use task
+use text
+
+fn pieces(n: Int) -> List[Text]
+= list.map(0 ..< n, fn (i: Int) -> Text = text.repeat("x", 1000000))
+
+fn hold(name: Text, wait: Bool) -> Int
+  uses console
+= do
+    console.write_line("{name} ready")
+    if wait then console.write_line("{name} set") else ()
+    let big = pieces(1200)
+    let n = list.sum(list.map(big, text.byte_length))
+    console.write_line("{name} holds {n}")
+    list.length(big)
+  end
+
+fn main() -> Unit
+  uses console, task
+= do
+    let a = task.spawn(fn () -> Int uses console = hold("a", true))
+    let b = task.spawn(fn () -> Int uses console = hold("b", false))
+    let x = task.join(a)
+    let y = task.join(b)
+    console.write_line("joined {x + y}")
+  end

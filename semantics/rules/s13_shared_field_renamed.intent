@@ -1,0 +1,30 @@
+-- rule: S13 every expression has one type before the program runs
+-- The previous file with A's field n renamed to p, so only A has it. Its functions hash as
+-- they do there (s13_shared_field_hashed_by_place.intent says so).
+-- expect stdout: 8 4
+module s13_shared_field_renamed
+use console
+
+type A = { p: Int, m: Int }
+
+type B = { n: Int }
+
+fn total(a: A) -> Int
+= a.p + a.m
+
+fn bump(a: A) -> A
+= a with { p: a.p + 1 }
+
+fn first(a: A) -> Int
+= a.p
+
+fn second(a: A) -> Int
+= a.m
+
+fn main() -> Unit
+  uses console
+= do
+    let a = A { p: 3, m: 4 }
+    let b = B { n: 0 }
+    console.write_line("{total(bump(a)) - b.n} {second(a)}")
+  end

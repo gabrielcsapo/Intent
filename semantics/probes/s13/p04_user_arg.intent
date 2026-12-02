@@ -1,0 +1,9 @@
+module p04_user_arg
+use console
+
+fn twice(x: Int) -> Int
+= x * 2
+
+fn main() -> Unit
+  uses console
+= console.write_line("{twice("a")}")

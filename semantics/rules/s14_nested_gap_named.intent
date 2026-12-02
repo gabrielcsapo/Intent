@@ -1,0 +1,15 @@
+-- rule: S14 every match catches every value, nested cases included
+-- The cases catch Ok(Some) and Err(Some) only, and the message names what is left.
+-- expect check-error: this match over Result doesn't handle: Ok(None), Err(None)
+module s14_nested_gap_named
+use console
+
+fn f(r: Result[Option[Int], Option[Text]]) -> Int
+= match r
+    case Ok(Some(x)) then x
+    case Err(Some(_)) then 1
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f(Ok(None))}")

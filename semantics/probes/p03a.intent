@@ -1,0 +1,12 @@
+module p03a
+use console
+
+fn pick(c: Bool, a: Int) -> Int
+= do
+    let big = a * a
+    if c then big else 0
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{pick(false, 4000000000)}")

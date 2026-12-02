@@ -1,0 +1,40 @@
+-- rule: S18 a compiled call takes call_fn's steps
+-- A compiled body calls another compiled one directly, and a body whose last step calls
+-- itself goes round again, instead of going through the evaluator's call. Each still counts
+-- the call, checks the argument and result types, and hands any other last step on, so
+-- mutual recursion as last steps runs in constant depth, and int.floor_mod and friends give
+-- the same answers and the same errors.
+-- expect stdout: true false 499999500000
+-- expect stdout: -2 1 -3 -1 2 -1 7 7 9223372036854775807
+-- expect stderr-has: division by zero
+-- expect exit: 1
+module s18_direct_calls
+use console
+use int
+
+fn even(n: Int) -> Bool
+  decreases n
+= if n == 0 then true else odd(n - 1)
+
+fn odd(n: Int) -> Bool
+  decreases n
+= if n == 0 then false else even(n - 1)
+
+fn sum_to(n: Int, acc: Int) -> Int
+  decreases n
+= if n == 0 then acc else sum_to(n - 1, acc + n)
+
+fn divide(x: Int, y: Int) -> Int
+= int.floor_div(x, y)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{even(1000000)} {odd(1000000)} {sum_to(999999, 0)}")
+    let a = int.floor_div(-7, 4)
+    let b = int.floor_mod(-7, 4)
+    let c = int.trunc_div(-7, 2)
+    let d = int.trunc_rem(-7, 2)
+    console.write_line("{a} {b} {c} {d} {int.floor_mod(7, -5) + 5} {int.min(-1, 3)} {int.max(7, 2)} {int.abs(-7)} {int.abs(-9223372036854775807)}")
+    console.write_line("{divide(1, 0)}")
+  end

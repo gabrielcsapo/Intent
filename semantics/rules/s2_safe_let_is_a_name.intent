@@ -1,0 +1,19 @@
+-- rule: S2 lets are strict
+-- A let that can't fail is only a name, so naming it doesn't change the hash.
+-- expect stdout: 7
+-- expect same-hash: f s2_safe_let_is_a_name.intent g
+module s2_safe_let_is_a_name
+use console
+
+fn f(x: Int, y: Int) -> Bool
+= do
+    let same = x == y
+    if same then x > 0 else y > 0
+  end
+
+fn g(x: Int, y: Int) -> Bool
+= if x == y then x > 0 else y > 0
+
+fn main() -> Unit
+  uses console
+= console.write_line("{if f(3, 4) and g(3, 4) then 7 else 0}")

@@ -1,0 +1,12 @@
+module p29_dict_key
+use console
+
+use dict
+
+fn main() -> Unit
+  uses console
+= do
+    let d = dict.put(dict.empty(), 1, "a")
+    let v = dict.get(d, "k")
+    console.write_line(if v is None then "none" else "some")
+  end

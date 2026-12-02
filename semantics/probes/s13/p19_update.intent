@@ -1,0 +1,15 @@
+module p19_update
+use console
+
+type P = { x: Int, y: Int }
+
+fn bump(p: P) -> P
+= p with { x: "a" }
+
+fn zero() -> P
+  uses console
+= P { x: 1, y: 2 }
+
+fn main() -> Unit
+  uses console
+= console.write_line("{bump(zero()).x + 1}")

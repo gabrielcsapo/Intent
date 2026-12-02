@@ -1,0 +1,13 @@
+module g21_let_names_own_generic
+use console
+use list
+
+fn twice[T](x: T) -> List[T]
+= [x, x]
+
+fn main() -> Unit
+  uses console
+= do
+    let tw = twice
+    console.write_line("{list.length(tw(1))} {list.length(tw("a"))}")
+  end

@@ -1,0 +1,32 @@
+-- rule: S14 every match catches every value, nested cases included
+-- Each match here covers its value only through nested cases: Ok(Some) and Ok(None) cover
+-- Ok, Some(true) and Some(false) cover Some, and a list's [Some, ..] and [None, ..] cover
+-- every non-empty list. Before S14 check said each one left a constructor unhandled.
+-- expect stdout: 5 0 -1 2 3
+module s14_nested_cases_cover
+use console
+
+fn outcome(r: Result[Option[Int], Text]) -> Int
+= match r
+    case Ok(Some(x)) then x
+    case Ok(None) then 0
+    case Err(_) then -1
+  end
+
+fn flag(o: Option[Bool]) -> Int
+= match o
+    case Some(true) then 1
+    case Some(false) then 0
+    case None then 0
+  end
+
+fn total(xs: List[Option[Int]]) -> Int
+= match xs
+    case [] then 0
+    case [Some(x), ..rest] then x + total(rest)
+    case [None, ..rest] then total(rest)
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{outcome(Ok(Some(5)))} {outcome(Ok(None))} {outcome(Err("e"))} {flag(Some(true)) + flag(Some(false)) + 1} {total([Some(1), None, Some(2)])}")

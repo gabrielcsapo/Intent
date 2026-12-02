@@ -1,0 +1,152 @@
+module wc
+
+-- wc [-l] [-w] [-c] FILE...: count the lines, words and bytes of each file,
+-- like the Unix tool. Flags may come anywhere; the counts are always shown in
+-- the order lines, words, bytes.
+
+-- Which counts to show.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Args = { show: Show, files: List[Text] }
+
+-- One file's outcome: its counts, or None when it could not be read.
+type Report = { name: Text, counts: Option[Counts] }
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const every_count: Show = Show { lines: true, words: true, bytes: true }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+-- Lines are newline bytes, words are runs of non-whitespace, bytes are bytes.
+fn counts_of(t: Text) -> Counts
+  ensures result.lines >= 0 and result.words >= 0 and result.bytes == text.byte_length(t)
+  example counts_of("") == zero
+  example counts_of("hello world\n") == Counts { lines: 1, words: 2, bytes: 12 }
+  example counts_of(" a\tb\r\nc\v\fd") == Counts { lines: 1, words: 4, bytes: 10 }
+  example counts_of("no newline") == Counts { lines: 0, words: 2, bytes: 10 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+-- Walk the arguments; the error is the first unknown option.
+fn parse_args(args: List[Text], show: Show, files: List[Text]) -> Result[Args, Text]
+= match args
+    case [] then Ok(Args { show: if show == no_flags then every_count else show, files: files })
+    case [arg, ..rest] then
+      match arg
+        case "-l" then parse_args(rest, show with { lines: true }, files)
+        case "-w" then parse_args(rest, show with { words: true }, files)
+        case "-c" then parse_args(rest, show with { bytes: true }, files)
+        case _ then
+          if text.starts_with(arg, "-")
+          then Err(arg)
+          else parse_args(rest, show, files ++ [arg])
+      end
+  end
+
+fn read_args(args: List[Text]) -> Result[Args, Text]
+  example read_args(["a"]) == Ok(Args { show: every_count, files: ["a"] })
+  example read_args(["-l", "a", "-c", "b", "-l"]) == Ok(Args { show: Show { lines: true, words: false, bytes: true }, files: ["a", "b"] })
+  example read_args(["a", "-x", "-l"]) == Err("-x")
+  example read_args(["-lw", "a"]) == Err("-lw")
+  example read_args(["-", "a"]) == Err("-")
+= parse_args(args, no_flags, [])
+
+-- The chosen counts, in the order lines, words, bytes.
+fn chosen(c: Counts, s: Show) -> List[Int]
+  example chosen(Counts { lines: 1, words: 2, bytes: 3 }, Show { lines: true, words: false, bytes: true }) == [1, 3]
+= (if s.lines then [c.lines] else []) ++ (if s.words then [c.words] else []) ++ (if s.bytes then [c.bytes] else [])
+
+fn digits(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digits(0) == 1
+  example digits(9) == 1
+  example digits(10) == 2
+  example digits(12345) == 5
+= text.byte_length(int.to_text(n))
+
+fn read_counts(reports: List[Report]) -> List[Counts]
+= list.concat(list.map(reports, fn (r: Report) -> List[Counts] = match r.counts
+      case Some(c) then [c]
+      case None then []
+    end))
+
+fn total(reports: List[Report]) -> Counts
+= for c in read_counts(reports) fold acc = zero do add(acc, c) end
+
+-- 1 for one count of one file; otherwise wide enough for the total byte count.
+fn width(s: Show, reports: List[Report]) -> Int
+  ensures result >= 1
+  example width(Show { lines: true, words: false, bytes: false }, [Report { name: "a", counts: Some(Counts { lines: 1, words: 2, bytes: 300 }) }]) == 1
+  example width(every_count, [Report { name: "a", counts: Some(Counts { lines: 1, words: 2, bytes: 300 }) }]) == 3
+  example width(every_count, [Report { name: "a", counts: None }]) == 1
+= if list.length(chosen(zero, s)) == 1 and list.length(reports) == 1
+  then 1
+  else digits(total(reports).bytes)
+
+fn line(c: Counts, s: Show, w: Int, name: Text) -> Text
+  requires w >= 1
+  example line(Counts { lines: 1, words: 2, bytes: 12 }, every_count, 3, "f") == "  1   2  12 f"
+  example line(Counts { lines: 1, words: 2, bytes: 12 }, Show { lines: false, words: true, bytes: false }, 1, "f") == "2 f"
+  example line(Counts { lines: 100, words: 2, bytes: 12 }, every_count, 2, "f") == "100  2 12 f"
+= text.join(list.map(chosen(c, s), fn (n: Int) -> Text = text.pad_left(int.to_text(n), w, " ")) ++ [name], " ")
+
+fn read_report(name: Text) -> Report
+  uses fs
+= match fs.read_text(name)
+    case Ok(t) then Report { name: name, counts: Some(counts_of(t)) }
+    case Err(_) then Report { name: name, counts: None }
+  end
+
+fn print_report(r: Report, s: Show, w: Int) -> Unit
+  uses console
+  requires w >= 1
+= match r.counts
+    case Some(c) then console.write_line(line(c, s, w, r.name))
+    case None then console.error_line("wc: {r.name}: No such file or directory")
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match read_args(env.args())
+    case Err(bad) then do
+        console.error_line("wc: unknown option '{bad}'")
+        2
+      end
+    case Ok(a) then do
+        let reports = for name in a.files fold acc = [] do acc ++ [read_report(name)] end
+        let w = width(a.show, reports)
+        for r in reports do print_report(r, a.show, w) end
+        if list.length(reports) > 1 then console.write_line(line(total(reports), a.show, w, "total")) else ()
+        if list.any(reports, fn (r: Report) -> Bool = r.counts is None) then 1 else 0
+      end
+  end
+
+test "each newline adds a line" forall (t: Text)
+= counts_of(t ++ "\n").lines == counts_of(t).lines + 1
+
+test "words on either side of a space add up" forall (a: Text, b: Text)
+= counts_of(a ++ " " ++ b).words == counts_of(a).words + counts_of(b).words
+
+test "counts of joined text add up, apart from words" forall (a: Text, b: Text)
+= do
+    let joined = counts_of(a ++ b)
+    let parts = add(counts_of(a), counts_of(b))
+    joined.lines == parts.lines and joined.bytes == parts.bytes
+  end
+
+test "a line is the padded counts and the name" forall (lines: Int, words: Int, bytes: Int)
+  requires lines >= 0 and lines <= 99999 and words >= 0 and words <= 99999 and bytes >= 0 and bytes <= 99999
+= text.byte_length(line(Counts { lines: lines, words: words, bytes: bytes }, every_count, 5, "x")) == 3 * 5 + 3 + 1
+
+test "the total sums only the files that were read"
+= total([
+      Report { name: "a", counts: Some(Counts { lines: 1, words: 2, bytes: 3 }) },
+      Report { name: "b", counts: None },
+      Report { name: "c", counts: Some(Counts { lines: 10, words: 20, bytes: 30 }) },
+    ]) == Counts { lines: 11, words: 22, bytes: 33 }

@@ -1,0 +1,122 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- wc: count lines, words and bytes, like POSIX wc(1) and GNU coreutils.
+-- Usage: intent-ref run wc.intent [-l] [-w] [-c] file...
+-- Output matches GNU wc: one count for one file is printed bare, otherwise
+-- every column is as wide as the digits of the total byte count.
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Options = { lines: Bool, words: Bool, bytes: Bool, files: List[Text] }
+
+type Tally = { total: Counts, failed: Bool }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+fn count(content: Text) -> Counts
+  ensures result.bytes == text.byte_length(content)
+  ensures result.lines <= result.bytes
+  example count("a b\nc\n") == Counts { lines: 2, words: 3, bytes: 6 }
+  example count("") == zero
+= Counts {
+    lines: text.count(content, "\n"),
+    words: list.length(text.words(content)),
+    bytes: text.byte_length(content),
+  }
+
+fn add(a: Counts, b: Counts) -> Counts
+  ensures result.bytes == a.bytes + b.bytes
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn parse_args(args: List[Text], opts: Options) -> Result[Options, Text]
+= match args
+    case [] then Ok(opts)
+    case ["-l", ..rest] then parse_args(rest, opts with { lines: true })
+    case ["-w", ..rest] then parse_args(rest, opts with { words: true })
+    case ["-c", ..rest] then parse_args(rest, opts with { bytes: true })
+    case [arg, ..rest] then
+      if text.starts_with(arg, "-")
+      then Err("wc: unknown option '{arg}'")
+      else parse_args(rest, opts with { files: opts.files ++ [arg] })
+  end
+
+-- With no flags, wc shows all three counts.
+fn shown(opts: Options) -> Options
+= if opts.lines or opts.words or opts.bytes
+  then opts
+  else opts with { lines: true, words: true, bytes: true }
+
+fn column(n: Int, width: Int) -> Text
+= text.pad_left("{n}", width, " ")
+
+fn format_line(c: Counts, opts: Options, width: Int, name: Text) -> Text
+= do
+    let cols = (if opts.lines then [column(c.lines, width)] else [])
+      ++ (if opts.words then [column(c.words, width)] else [])
+      ++ (if opts.bytes then [column(c.bytes, width)] else [])
+    text.join(cols ++ [name], " ")
+  end
+
+fn column_count(opts: Options) -> Int
+  ensures result >= 0 and result <= 3
+= list.count([opts.lines, opts.words, opts.bytes], fn (on: Bool) -> Bool = on)
+
+fn run(opts: Options) -> Int
+  uses console, fs
+= do
+    let sizes = for path in opts.files fold acc = 0 do
+        match fs.read_text(path)
+          case Ok(content) then acc + text.byte_length(content)
+          case Err(_) then acc
+        end
+      end
+    let width = if column_count(opts) == 1 and list.length(opts.files) == 1
+      then 1
+      else int.digit_count(sizes)
+    let tally = for path in opts.files fold acc = Tally { total: zero, failed: false } do
+        match fs.read_text(path)
+          case Ok(content) then do
+              let c = count(content)
+              console.write_line(format_line(c, opts, width, path))
+              acc with { total: add(acc.total, c) }
+            end
+          case Err(reason) then do
+              console.error_line("wc: {path}: {reason}")
+              acc with { failed: true }
+            end
+        end
+      end
+    if list.length(opts.files) > 1
+    then console.write_line(format_line(tally.total, opts, width, "total"))
+    else ()
+    if tally.failed then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args(), Options { lines: false, words: false, bytes: false, files: [] })
+    case Err(message) then do
+        console.error_line(message)
+        2
+      end
+    case Ok(opts) then run(shown(opts))
+  end
+
+-- Words can join across the seam ("Z" ++ "," is one word), so only lines
+-- and bytes add up exactly. The property test found this.
+test "lines and bytes add up" forall (a: Text, b: Text)
+= do
+    let joined = count(a ++ b)
+    let parts = add(count(a), count(b))
+    joined.lines == parts.lines and joined.bytes == parts.bytes
+  end
+
+test "flags are read in any order"
+= parse_args(["-w", "x.txt", "-l"], Options { lines: false, words: false, bytes: false, files: [] })
+  == Ok(Options { lines: true, words: true, bytes: false, files: ["x.txt"] })

@@ -1,0 +1,8 @@
+module g07_wrong_arity_lambda
+use console
+fn apply(k: fn (Int) -> Int) -> Int
+= k(1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{apply(fn (a: Int, b: Int) -> Int = a)}")

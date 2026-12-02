@@ -1,0 +1,10 @@
+module g02_generic_lambda
+use console
+use list
+
+fn pairs[T](xs: List[T], y: T) -> List[List[T]]
+= list.map(xs, fn (x: T) -> List[T] = [x, y])
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.length(pairs([1, 2], 3))}")

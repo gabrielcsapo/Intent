@@ -1,0 +1,16 @@
+-- rule: S4 par_map has map's outcome
+-- Many items fail; the one reported is always the first, as list.map would report it.
+-- expect stderr-has: x = 777
+-- expect exit: 1
+module s4_par_map_fails_like_map
+use console
+use int
+use list
+
+fn check(x: Int) -> Int
+  requires int.floor_mod(x, 1000) != 777
+= x
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.sum(list.par_map(0 ..< 200000, check))}")

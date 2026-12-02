@@ -1,0 +1,36 @@
+-- rule: S16 a chain of last-step calls checks a function's contracts once
+-- spin and bounce call each other as their last step 4,100,000 times, through a function
+-- value, so they are not one recursion group. Before S16 every call into bounce was checked
+-- and its ensures waited as one level of depth, so spin stopped at 4,000,000 levels where
+-- plain_spin, the same logic hash with no ensures, ran to the end. Now the chain checks
+-- bounce when it first enters it, and coming back to it is bounce's own step. They use
+-- forever: since S19 a last-step call through a function value nests outside forever code
+-- (s19_value_chain_nests), so only forever code has chains like this.
+-- expect stdout: 0 0
+-- expect same-hash: spin s16_function_value_chain_keeps_depth.intent plain_spin
+module s16_function_value_chain_keeps_depth
+use console
+
+fn bounce(n: Int, k: (fn(Int) -> Int uses forever)) -> Int
+  uses forever
+  ensures result == 0
+= if n == 0 then 0 else k(n - 1)
+
+fn spin(n: Int) -> Int
+  uses forever
+= bounce(n, spin)
+
+fn plain_bounce(n: Int, k: (fn(Int) -> Int uses forever)) -> Int
+  uses forever
+= if n == 0 then 0 else k(n - 1)
+
+fn plain_spin(n: Int) -> Int
+  uses forever
+= plain_bounce(n, plain_spin)
+
+fn main() -> Unit
+  uses console, forever
+= do
+    let a = spin(4100000)
+    console.write_line("{a} {plain_spin(4100000)}")
+  end

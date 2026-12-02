@@ -1,0 +1,13 @@
+module g15_fold_record
+use console
+type Acc = { sum: Int, n: Int }
+
+fn mean(xs: List[Int]) -> Int
+= do
+    let a = for x in xs fold acc = Acc { sum: 0, n: 0 } do acc with { sum: acc.sum + x, n: acc.n + 1 } end
+    if a.n == 0 then 0 else a.sum
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{mean([1, 2, 3])}")

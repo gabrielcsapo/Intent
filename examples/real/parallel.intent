@@ -1,0 +1,65 @@
+module parallel
+use clock
+use console
+use int
+use list
+use task
+
+-- Two kinds of concurrency, as in Rayon's par_iter (pure data parallelism)
+-- and Go's goroutines with a join (effectful tasks).
+-- list.par_map runs a pure function over a list on all cores. It has the same
+-- meaning, and the same logic hash, as list.map; only the scheduling differs.
+-- task.spawn starts effectful work; task.join waits for its value.
+
+-- Count primes below n by trial division: deliberately slow, pure work.
+fn is_prime(n: Int) -> Bool
+  example is_prime(2) == true
+  example is_prime(91) == false
+  example is_prime(97) == true
+= n >= 2 and list.all(2 ..= isqrt(n, 1), fn (d: Int) -> Bool = int.floor_mod(n, d) != 0)
+
+-- The largest r with r * r <= n, counting up from k.
+fn isqrt(n: Int, k: Int) -> Int
+  requires n >= 0 and k * k <= n
+  ensures result * result <= n
+  decreases n - k
+= if (k + 1) * (k + 1) > n then k else isqrt(n, k + 1)
+
+fn primes_in(lo: Int, hi: Int) -> Int
+= list.count(lo ..< hi, is_prime)
+
+fn chunks(n: Int, parts: Int) -> List[Int]
+= list.map(0 ..< parts, fn (i: Int) -> Int = int.floor_div(n * i, parts))
+
+fn count_with(n: Int, parts: Int, parallel: Bool) -> Int
+= do
+    let starts = chunks(n, parts)
+    let job = fn (lo: Int) -> Int = primes_in(lo, int.min(lo + int.floor_div(n, parts), n))
+    list.sum(if parallel then list.par_map(starts, job) else list.map(starts, job))
+  end
+
+fn main() -> Int
+  uses clock, console, task
+= do
+    let n = 60000
+    let t0 = clock.monotonic_ms()
+    let serial = count_with(n, 16, false)
+    let t1 = clock.monotonic_ms()
+    let par = count_with(n, 16, true)
+    let t2 = clock.monotonic_ms()
+    console.write_line("primes below {n}: {serial} in {t1 - t0} ms with list.map, {par} in {t2 - t1} ms with list.par_map")
+    let a = task.spawn(fn () -> Int uses clock = do
+        let s = clock.monotonic_ms()
+        let _ = primes_in(0, 20000)
+        clock.monotonic_ms() - s
+      end)
+    let b = task.spawn(fn () -> Int = primes_in(20000, 40000))
+    let first_ms = task.join(a)
+    let second_count = task.join(b)
+    console.write_line("two tasks: the first took {first_ms} ms, the second counted {second_count} primes")
+    0
+  end
+
+test "parallel and serial agree" forall (n: Int)
+  requires n >= 0 and n <= 500
+= count_with(n, 4, true) == count_with(n, 4, false)

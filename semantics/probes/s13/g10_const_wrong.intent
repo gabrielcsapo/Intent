@@ -1,0 +1,7 @@
+module g10_const_wrong
+use console
+const limit: Int = "ten"
+
+fn main() -> Unit
+  uses console
+= console.write_line("{limit}")

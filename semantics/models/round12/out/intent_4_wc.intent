@@ -1,0 +1,139 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of Unix wc: wc [-l] [-w] [-c] FILE...
+
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- One file named on the command line; None when it could not be read.
+type Entry = { name: Text, counts: Option[Counts] }
+
+fn is_flag(arg: Text) -> Bool
+  example is_flag("-l")
+  example not is_flag("-x")
+= arg == "-l" or arg == "-w" or arg == "-c"
+
+fn is_unknown_option(arg: Text) -> Bool
+  example is_unknown_option("-x")
+  example is_unknown_option("-")
+  example not is_unknown_option("-c")
+  example not is_unknown_option("a.txt")
+= text.starts_with(arg, "-") and not is_flag(arg)
+
+fn is_file_arg(arg: Text) -> Bool
+= not text.starts_with(arg, "-")
+
+fn choose_show(arguments: List[Text]) -> Show
+  example choose_show(["a"]) == Show { lines: true, words: true, bytes: true }
+  example choose_show(["-c", "a", "-l"]) == Show { lines: true, words: false, bytes: true }
+= do
+    let flags = list.filter(arguments, is_flag)
+    if list.length(flags) == 0
+    then Show { lines: true, words: true, bytes: true }
+    else Show {
+        lines: list.contains(flags, "-l"),
+        words: list.contains(flags, "-w"),
+        bytes: list.contains(flags, "-c"),
+      }
+  end
+
+fn count_text(contents: Text) -> Counts
+  example count_text("one two\nthree\n") == Counts { lines: 2, words: 3, bytes: 14 }
+  example count_text("") == Counts { lines: 0, words: 0, bytes: 0 }
+= Counts {
+    lines: text.count(contents, "\n"),
+    words: list.length(text.words(contents)),
+    bytes: text.byte_length(contents),
+  }
+
+fn shown_counts(show: Show, c: Counts) -> List[Int]
+= (if show.lines then [c.lines] else [])
+  ++ (if show.words then [c.words] else [])
+  ++ (if show.bytes then [c.bytes] else [])
+
+fn shown_total(show: Show) -> Int
+= list.count([show.lines, show.words, show.bytes], fn (b: Bool) -> Bool = b)
+
+fn format_line(show: Show, c: Counts, column: Int, label: Text) -> Text
+  example format_line(
+      Show { lines: true, words: false, bytes: true },
+      Counts { lines: 2, words: 3, bytes: 14 },
+      3,
+      "a",
+    )
+    == "  2  14 a"
+= text.join(
+    list.map(shown_counts(show, c), fn (n: Int) -> Text = text.pad_left("{n}", column, " ")),
+    " ",
+  )
+  ++ " "
+  ++ label
+
+fn sum_counts(all: List[Counts]) -> Counts
+= Counts {
+    lines: list.sum(list.map(all, fn (c: Counts) -> Int = c.lines)),
+    words: list.sum(list.map(all, fn (c: Counts) -> Int = c.words)),
+    bytes: list.sum(list.map(all, fn (c: Counts) -> Int = c.bytes)),
+  }
+
+fn read_counts(path: Text) -> Option[Counts]
+  uses fs
+= match fs.read_text(path)
+    case Ok(contents) then Some(count_text(contents))
+    case Err(_) then None
+  end
+
+fn read_ones(entries: List[Entry]) -> List[Counts]
+= for e in entries fold acc = [] do
+    match e.counts
+      case Some(c) then acc ++ [c]
+      case None then acc
+    end
+  end
+
+fn run(arguments: List[Text]) -> Int
+  uses console, fs
+= do
+    let show = choose_show(arguments)
+    let files = list.filter(arguments, is_file_arg)
+    let entries = for path in files fold acc = [] do
+        acc ++ [Entry { name: path, counts: read_counts(path) }]
+      end
+    let totals = sum_counts(read_ones(entries))
+    let column = if shown_total(show) == 1 and list.length(files) == 1
+      then 1
+      else int.digit_count(totals.bytes)
+    for e in entries do
+      match e.counts
+        case Some(c) then console.write_line(format_line(show, c, column, e.name))
+        case None then console.error_line("wc: {e.name}: No such file or directory")
+      end
+    end
+    if list.length(files) > 1
+    then console.write_line(format_line(show, totals, column, "total"))
+    else ()
+    if list.any(entries, fn (e: Entry) -> Bool = e.counts is None) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let arguments = env.args()
+    match list.find(arguments, is_unknown_option)
+      case Some(bad) then do
+          console.error_line("wc: unknown option '{bad}'")
+          2
+        end
+      case None then run(arguments)
+    end
+  end
+
+test "words are runs of non-whitespace"
+= count_text(" a\tb\r\nc\vd").words == 4

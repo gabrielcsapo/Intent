@@ -1,0 +1,9 @@
+module p03b
+use console
+
+fn pick(c: Bool, a: Int) -> Int
+= if c then a * a else 0
+
+fn main() -> Unit
+  uses console
+= console.write_line("{pick(false, 4000000000)}")

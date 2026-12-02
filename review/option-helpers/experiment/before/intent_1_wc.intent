@@ -1,0 +1,120 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- wc [-l] [-w] [-c] FILE...: lines, words and bytes of each file.
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- Which counts to show.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+-- The arguments after parsing: the flags seen, the files in order, and the
+-- first unknown option, if any.
+type Args = { lines: Bool, words: Bool, bytes: Bool, files: List[Text], unknown: Option[Text] }
+
+-- One file's result: its counts, or None when it couldn't be read.
+type Entry = { name: Text, counts: Option[Counts] }
+
+const no_args: Args = Args { lines: false, words: false, bytes: false, files: [], unknown: None }
+
+fn parse_arg(parsed: Args, arg: Text) -> Args
+= match arg
+    case "-l" then parsed with { lines: true }
+    case "-w" then parsed with { words: true }
+    case "-c" then parsed with { bytes: true }
+    case _ then
+      if text.starts_with(arg, "-")
+      then (if parsed.unknown is None then parsed with { unknown: Some(arg) } else parsed)
+      else parsed with { files: parsed.files ++ [arg] }
+  end
+
+fn parse_args(all: List[Text]) -> Args
+  example parse_args(["-w", "a", "-l", "b"]) == Args { lines: true, words: true, bytes: false, files: ["a", "b"], unknown: None }
+  example parse_args(["a", "-x", "-y"]).unknown == Some("-x")
+= for arg in all fold parsed = no_args do
+    parse_arg(parsed, arg)
+  end
+
+-- With no flags, every count is shown.
+fn show_of(parsed: Args) -> Show
+= if parsed.lines or parsed.words or parsed.bytes
+  then Show { lines: parsed.lines, words: parsed.words, bytes: parsed.bytes }
+  else Show { lines: true, words: true, bytes: true }
+
+fn count_text(t: Text) -> Counts
+  example count_text("one two\n  three\n") == Counts { lines: 2, words: 3, bytes: 16 }
+  example count_text("") == Counts { lines: 0, words: 0, bytes: 0 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+-- The chosen counts, always in the order lines, words, bytes.
+fn chosen(show: Show, c: Counts) -> List[Int]
+  example chosen(Show { lines: true, words: false, bytes: true }, Counts { lines: 1, words: 2, bytes: 3 }) == [1, 3]
+= (if show.lines then [c.lines] else []) ++ (if show.words then [c.words] else []) ++ (if show.bytes then [c.bytes] else [])
+
+fn format_line(show: Show, c: Counts, column: Int, label: Text) -> Text
+  example format_line(Show { lines: true, words: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 30 }, 2, "f") == " 1  2 30 f"
+= do
+    let cells = list.map(chosen(show, c), fn (n: Int) -> Text = text.pad_left("{n}", column, " "))
+    "{text.join(cells, " ")} {label}"
+  end
+
+fn sum_counts(all: List[Counts]) -> Counts
+= Counts {
+    lines: list.sum(list.map(all, fn (c: Counts) -> Int = c.lines)),
+    words: list.sum(list.map(all, fn (c: Counts) -> Int = c.words)),
+    bytes: list.sum(list.map(all, fn (c: Counts) -> Int = c.bytes)),
+  }
+
+fn read_counts(name: Text) -> Option[Counts]
+  uses fs
+= match fs.read_text(name)
+    case Ok(t) then Some(count_text(t))
+    case Err(_) then None
+  end
+
+fn found_counts(entries: List[Entry]) -> List[Counts]
+= for e in entries fold found = [] do
+    match e.counts
+      case Some(c) then found ++ [c]
+      case None then found
+    end
+  end
+
+fn run(parsed: Args) -> Int
+  uses console, fs
+= do
+    let show = show_of(parsed)
+    let entries = for name in parsed.files fold acc = [] do
+        acc ++ [Entry { name: name, counts: read_counts(name) }]
+      end
+    let found = found_counts(entries)
+    let total = sum_counts(found)
+    let file_count = list.length(parsed.files)
+    let column = if list.length(chosen(show, total)) == 1 and file_count == 1 then 1 else int.digit_count(total.bytes)
+    for e in entries do
+      match e.counts
+        case Some(c) then console.write_line(format_line(show, c, column, e.name))
+        case None then console.error_line("wc: {e.name}: No such file or directory")
+      end
+    end
+    if file_count > 1 then console.write_line(format_line(show, total, column, "total")) else ()
+    if list.length(found) == file_count then 0 else 1
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let parsed = parse_args(env.args())
+    match parsed.unknown
+      case Some(arg) then do
+          console.error_line("wc: unknown option '{arg}'")
+          2
+        end
+      case None then run(parsed)
+    end
+  end

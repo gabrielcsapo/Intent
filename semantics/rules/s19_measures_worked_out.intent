@@ -1,0 +1,41 @@
+-- rule: S19 check works out the measures that are plain to see
+-- None of these says 'decreases'. total and merge pass a list on as the rest of a pattern
+-- on it, down counts n down under 'requires n >= 0' and 'n == 0', and up counts i up to
+-- the length of a text it passes on unchanged, so check works out each measure, and each
+-- is the same program as the measure written out.
+-- expect stdout: 6 4 8 3
+-- expect same-hash: total s19_measures_written.intent total
+-- expect same-hash: merge s19_measures_written.intent merge
+-- expect same-hash: down s19_measures_written.intent down
+-- expect same-hash: up s19_measures_written.intent up
+module s19_measures_worked_out
+use console
+use list
+use text
+
+fn total(xs: List[Int], acc: Int) -> Int
+= match xs
+    case [] then acc
+    case [x, ..rest] then total(rest, acc + x)
+  end
+
+fn merge(a: List[Int], b: List[Int]) -> List[Int]
+= match a
+    case [] then b
+    case [x, ..xs] then
+      match b
+        case [] then a
+        case [y, ..ys] then if x <= y then [x] ++ merge(xs, b) else [y] ++ merge(a, ys)
+      end
+  end
+
+fn down(n: Int) -> Int
+  requires n >= 0
+= if n == 0 then 0 else 2 + down(n - 1)
+
+fn up(t: Text, i: Int) -> Int
+= if i < text.byte_length(t) then 1 + up(t, i + 1) else 0
+
+fn main() -> Unit
+  uses console
+= console.write_line("{total([1, 2, 3], 0)} {list.length(merge([1, 4], [2, 3]))} {down(4)} {up("abc", 0)}")

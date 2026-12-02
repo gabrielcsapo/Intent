@@ -1,0 +1,134 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+
+-- Which counts to show.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- What the arguments say: the flags, the files in order, and the first unknown option.
+type Args = { flags: Show, files: List[Text], unknown: Option[Text] }
+
+-- One file's result: its counts, or None when it couldn't be read.
+type Entry = { name: Text, counts: Option[Counts] }
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+fn parse_args(given: List[Text]) -> Args
+  example parse_args(["-l", "a", "-x", "-w"]).files == ["a"]
+  example parse_args(["-l", "a", "-x", "-w"]).unknown == Some("-x")
+= for arg in given fold parsed = Args { flags: no_flags, files: [], unknown: None } do
+    match arg
+      case "-l" then parsed with { flags: parsed.flags with { lines: true } }
+      case "-w" then parsed with { flags: parsed.flags with { words: true } }
+      case "-c" then parsed with { flags: parsed.flags with { bytes: true } }
+      case _ then
+        if text.starts_with(arg, "-")
+        then if parsed.unknown is None then parsed with { unknown: Some(arg) } else parsed
+        else parsed with { files: parsed.files ++ [arg] }
+    end
+  end
+
+-- No flags means every count.
+fn chosen(flags: Show) -> Show
+  example chosen(no_flags) == Show { lines: true, words: true, bytes: true }
+= if flags == no_flags then Show { lines: true, words: true, bytes: true } else flags
+
+fn count_text(contents: Text) -> Counts
+  example count_text("one two\nthree\n") == Counts { lines: 2, words: 3, bytes: 14 }
+= Counts {
+    lines: text.count(contents, "\n"),
+    words: list.length(text.words(contents)),
+    bytes: text.byte_length(contents),
+  }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn shown_count(show: Show) -> Int
+  example shown_count(Show { lines: true, words: false, bytes: true }) == 2
+= list.count([show.lines, show.words, show.bytes], fn (b: Bool) -> Bool = b)
+
+-- The chosen counts, each padded to the column width, then the label.
+fn row(c: Counts, show: Show, column_width: Int, label: Text) -> Text
+  example row(
+      Counts { lines: 1, words: 2, bytes: 13 },
+      Show { lines: true, words: true, bytes: true },
+      2,
+      "f",
+    )
+    == " 1  2 13 f"
+= do
+    let picked = (if show.lines then ["{c.lines}"] else [])
+      ++ (if show.words then ["{c.words}"] else [])
+      ++ (if show.bytes then ["{c.bytes}"] else [])
+    let padded = list.map(picked, fn (n: Text) -> Text = text.pad_left(n, column_width, " "))
+    "{text.join(padded, " ")} {label}"
+  end
+
+fn read_entry(name: Text) -> Entry
+  uses fs
+= match fs.read_text(name)
+    case Ok(contents) then Entry { name: name, counts: Some(count_text(contents)) }
+    case Err(_) then Entry { name: name, counts: None }
+  end
+
+fn read_counts(e: Entry) -> List[Counts]
+= match e.counts
+    case Some(c) then [c]
+    case None then []
+  end
+
+fn print_entry(e: Entry, show: Show, column_width: Int) -> Unit
+  uses console
+= match e.counts
+    case Some(c) then console.write_line(row(c, show, column_width, e.name))
+    case None then console.error_line("wc: {e.name}: No such file or directory")
+  end
+
+fn report(files: List[Text], show: Show) -> Int
+  uses console, fs
+= do
+    let entries = for name in files fold acc = [] do
+        acc ++ [read_entry(name)]
+      end
+    let read_ok = list.concat(list.map(entries, read_counts))
+    let totals = for c in read_ok fold acc = zero do
+        add(acc, c)
+      end
+    let column_width = if shown_count(show) == 1 and list.length(files) == 1
+      then 1
+      else int.digit_count(totals.bytes)
+    for e in entries do
+      print_entry(e, show, column_width)
+    end
+    if list.length(files) > 1
+    then console.write_line(row(totals, show, column_width, "total"))
+    else ()
+    if list.length(read_ok) == list.length(files) then 0 else 1
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let parsed = parse_args(env.args())
+    match parsed.unknown
+      case Some(arg) then do
+          console.error_line("wc: unknown option '{arg}'")
+          2
+        end
+      case None then report(parsed.files, chosen(parsed.flags))
+    end
+  end
+
+test "words are runs of non-whitespace"
+= count_text(" a\tb\r\nc\v\fd ").words == 4

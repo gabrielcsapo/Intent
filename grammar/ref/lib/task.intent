@@ -1,0 +1,16 @@
+module task
+effect
+
+-- A Task[T] is work running on its own thread that gives a T when joined. It
+-- has no constructors: spawn makes one. Other modules write task.Task[T].
+type Task[T]
+
+-- Runs work on its own thread. A call uses 'task' plus whatever the work uses.
+extern fn spawn[T](work: fn() -> T) -> Task[T]
+  uses task
+= "intent_task_spawn"
+
+-- Waits for the work and gives back its result.
+extern fn join[T](t: Task[T]) -> T
+  uses task
+= "intent_task_join"

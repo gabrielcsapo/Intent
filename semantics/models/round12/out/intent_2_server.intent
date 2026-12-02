@@ -1,0 +1,241 @@
+module server
+use console
+use env
+use int
+use list
+use net
+use option
+use text
+
+-- A small HTTP/1.1 server: server PORT [N]. One request per connection.
+
+type Config = { port: Int, limit: Option[Int] }
+
+type Header = { name: Text, value: Text }
+
+type Head = { method: Text, target: Text, body_length: Int }
+
+type Request = { method: Text, target: Text, body: Text }
+
+type Reply = { code: Int, reason: Text, body: Text, log: Text }
+
+-- The most bytes a request head may take before it is a bad request.
+const max_head: Int = 65536
+
+const read_size: Int = 4096
+
+const bad_request: Reply = Reply {
+    code: 400,
+    reason: "Bad Request",
+    body: "bad request\n",
+    log: "400 - -",
+  }
+
+fn parse_config(args: List[Text]) -> Option[Config]
+  example parse_config(["8080"]) == Some(Config { port: 8080, limit: None })
+  example parse_config(["8080", "3"]) == Some(Config { port: 8080, limit: Some(3) })
+  example parse_config(["http"]) == None
+  example parse_config([]) == None
+= match args
+    case [port_text] then option.map(int.parse_natural(port_text), fn (p: Int) -> Config =
+        Config { port: p, limit: None })
+    case [port_text, count_text] then do
+        let p = try int.parse_natural(port_text)
+        let n = try int.parse_natural(count_text)
+        Some(Config { port: p, limit: Some(n) })
+      end
+    case _ then None
+  end
+
+fn parse_header(line: Text) -> Option[Header]
+  example parse_header("Content-Length:  5 ") == Some(Header { name: "content-length", value: "5" })
+  example parse_header("nocolon") == None
+= option.map(text.split_once(line, ":"), fn (s: text.Split) -> Header =
+    Header { name: text.ascii_lower(s.before), value: text.trim(s.after) })
+
+fn parse_headers(lines: List[Text]) -> Option[List[Header]]
+= match lines
+    case [] then Some([])
+    case [line, ..rest] then do
+        let first = try parse_header(line)
+        let others = try parse_headers(rest)
+        Some([first] ++ others)
+      end
+  end
+
+-- None when a Content-Length is there but is not a non-negative integer.
+fn content_length(headers: List[Header]) -> Option[Int]
+= match list.find(headers, fn (h: Header) -> Bool = h.name == "content-length")
+    case Some(h) then int.parse_natural(h.value)
+    case None then Some(0)
+  end
+
+fn parse_head(head: Text) -> Option[Head]
+  example parse_head("GET / HTTP/1.1\r\nHost: x")
+    == Some(Head { method: "GET", target: "/", body_length: 0 })
+  example parse_head("POST /echo HTTP/1.0\r\ncontent-length: 3")
+    == Some(Head { method: "POST", target: "/echo", body_length: 3 })
+  example parse_head("GET /  HTTP/1.1") == None
+  example parse_head("GET / HTTP/2") == None
+  example parse_head("GET / HTTP/1.1\r\nbad") == None
+  example parse_head("GET / HTTP/1.1\r\nContent-Length: -1") == None
+= do
+    let lines = text.split(head, "\r\n")
+    let request_line = try list.first(lines)
+    let headers = try parse_headers(list.drop(lines, 1))
+    let length = try content_length(headers)
+    match text.split(request_line, " ")
+      case [method, target, version] then
+        if method != "" and target != "" and text.starts_with(version, "HTTP/1.")
+        then Some(Head { method: method, target: target, body_length: length })
+        else None
+      case _ then None
+    end
+  end
+
+-- Reads until the blank line that ends the head; searches only the new bytes each time.
+fn read_head(conn: net.Conn, buffer: Text, from: Int) -> Option[text.Split]
+  uses net
+  decreases max_head - text.byte_length(buffer)
+= match text.find_from(buffer, "\r\n\r\n", from)
+    case Some(at) then do
+        let before = try text.slice(buffer, 0, at)
+        let after = try text.slice(buffer, at + 4, text.byte_length(buffer))
+        Some(text.Split { before: before, after: after })
+      end
+    case None then
+      if text.byte_length(buffer) >= max_head
+      then None
+      else
+        match net.read(conn, int.min(read_size, max_head - text.byte_length(buffer)))
+          case Ok(chunk) then
+            if chunk == ""
+            then None
+            else read_head(conn, buffer ++ chunk, int.max(0, text.byte_length(buffer) - 3))
+          case Err(_) then None
+        end
+  end
+
+-- Reads until the body has the wanted number of bytes.
+fn read_body(conn: net.Conn, body: Text, wanted: Int) -> Option[Text]
+  uses net
+  decreases int.max(0, wanted - text.byte_length(body))
+= if text.byte_length(body) >= wanted
+  then text.slice(body, 0, wanted)
+  else
+    match net.read(conn, int.min(read_size, wanted - text.byte_length(body)))
+      case Ok(chunk) then if chunk == "" then None else read_body(conn, body ++ chunk, wanted)
+      case Err(_) then None
+    end
+
+fn read_request(conn: net.Conn) -> Option[Request]
+  uses net
+= do
+    let parts = try read_head(conn, "", 0)
+    let head = try parse_head(parts.before)
+    let body = try read_body(conn, parts.after, head.body_length)
+    Some(Request { method: head.method, target: head.target, body: body })
+  end
+
+fn ok(req: Request, body: Text) -> Reply
+= Reply { code: 200, reason: "OK", body: body, log: "200 {req.method} {req.target}" }
+
+fn not_found(req: Request) -> Reply
+= Reply {
+    code: 404,
+    reason: "Not Found",
+    body: "not found: {req.target}\n",
+    log: "404 {req.method} {req.target}",
+  }
+
+fn route(req: Request) -> Reply
+  example route(Request { method: "GET", target: "/", body: "" }).body == "hello\n"
+  example route(Request { method: "GET", target: "/hello/bob", body: "" }).body == "hello, bob\n"
+  example route(Request { method: "POST", target: "/echo", body: "hi" }).body == "hi"
+  example route(Request { method: "GET", target: "/echo", body: "" }).code == 404
+  example route(Request { method: "PUT", target: "/", body: "" }).code == 405
+= if req.method == "GET"
+  then
+    if req.target == "/"
+    then ok(req, "hello\n")
+    else
+      match text.strip_prefix(req.target, "/hello/")
+        case Some(name) then ok(req, "hello, {name}\n")
+        case None then not_found(req)
+      end
+  else
+    if req.method == "POST"
+    then if req.target == "/echo" then ok(req, req.body) else not_found(req)
+    else Reply {
+        code: 405,
+        reason: "Method Not Allowed",
+        body: "method not allowed\n",
+        log: "405 {req.method} {req.target}",
+      }
+
+fn render(reply: Reply) -> Text
+  example render(bad_request)
+    == "HTTP/1.1 400 Bad Request\r\ncontent-type: text/plain\r\ncontent-length: 12\r\nconnection: close\r\n\r\nbad request\n"
+= "HTTP/1.1 {reply.code} {reply.reason}\r\ncontent-type: text/plain\r\ncontent-length: {text.byte_length(reply.body)}\r\nconnection: close\r\n\r\n{reply.body}"
+
+fn handle(conn: net.Conn) -> Unit
+  uses console, net
+= do
+    let reply = match read_request(conn)
+        case Some(req) then route(req)
+        case None then bad_request
+      end
+    let _ = net.write(conn, render(reply))
+    net.close(conn)
+    console.write_line(reply.log)
+  end
+
+fn serve_one(listener: net.Listener) -> Unit
+  uses console, net
+= match net.accept(listener)
+    case Ok(conn) then handle(conn)
+    case Err(why) then console.error_line("server: {why}")
+  end
+
+fn serve_count(listener: net.Listener, left: Int) -> Unit
+  uses console, net
+= if left > 0
+  then do
+      serve_one(listener)
+      serve_count(listener, left - 1)
+    end
+  else ()
+
+fn serve_forever(listener: net.Listener) -> Unit
+  uses console, forever, net
+= do
+    serve_one(listener)
+    serve_forever(listener)
+  end
+
+fn main() -> Int
+  uses console, env, forever, net
+= match parse_config(env.args())
+    case None then do
+        console.error_line("usage: server PORT [N]")
+        2
+      end
+    case Some(config) then
+      match net.listen(config.port)
+        case Err(why) then do
+            console.error_line("server: {why}")
+            1
+          end
+        case Ok(listener) then
+          match config.limit
+            case Some(n) then do
+                serve_count(listener, n)
+                0
+              end
+            case None then do
+                serve_forever(listener)
+                0
+              end
+          end
+      end
+  end

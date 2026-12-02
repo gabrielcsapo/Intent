@@ -1,0 +1,31 @@
+-- rule: S20 code that says 'uses forever' still fails when it stops touching the world
+-- tick writes a line every 100 turns, so each line starts its steps afresh and it runs on.
+-- spin calls itself as its last step and never has an effect, so it fails at the budget
+-- instead of hanging: the budget is what makes a hang a failure in forever code too.
+-- expect run-options: --steps=1000
+-- expect stdout: 100
+-- expect stdout: 200
+-- expect stdout: 300
+-- expect stderr-has: 'spin' took more than 1000 steps since the last effect
+-- expect exit: 1
+module s20_forever_code_fails_without_effects
+use console
+use int
+
+fn tick(n: Int) -> Unit
+  uses console, forever
+= do
+    if int.floor_mod(n, 100) == 0 then console.write_line("{n}") else ()
+    if n == 300 then () else tick(n + 1)
+  end
+
+fn spin(n: Int) -> Int
+  uses forever
+= spin(n)
+
+fn main() -> Unit
+  uses console, forever
+= do
+    tick(1)
+    console.write_line("{spin(0)}")
+  end

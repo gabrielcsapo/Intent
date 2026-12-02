@@ -1,0 +1,17 @@
+-- rule: S12 contracts are part of the meaning
+-- count_down's requires breaks only on its call to itself, which no command checks,
+-- so run and test agree: before S12, test failed here and run printed 2.
+-- expect stdout: 2
+-- expect test-exit: 0
+module s12_self_calls_skip_contracts
+use console
+
+fn count_down(n: Int) -> Int
+  requires n >= 1
+  decreases n
+  example count_down(4) == 2
+= if n <= 1 then 0 else 1 + count_down(n - 2)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{count_down(4)}")

@@ -1,0 +1,13 @@
+module g06_option_try
+use console
+use list
+
+fn second(xs: List[Int]) -> Option[Int]
+= do
+    let a = try list.get(xs, 1)
+    Some(a + 0)
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line(if second([1, 2]) is Some then "y" else "n")

@@ -1,0 +1,167 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+-- Counts are read first for every file, because the column width depends on
+-- the byte total of all files that could be read.
+
+-- Which counts to print, always in the order lines, words, bytes.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Options = { show: Show, files: List[Text] }
+
+-- A file in argument order, with its counts, or None when it could not be read.
+type Entry = { name: Text, counts: Option[Counts] }
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const every_count: Show = Show { lines: true, words: true, bytes: true }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+-- Walks the arguments left to right; the error is the first unknown option.
+fn parse_args(args: List[Text], parsed: Options) -> Result[Options, Text]
+= match args
+    case [] then Ok(parsed)
+    case [arg, ..rest] then
+      match arg
+        case "-l" then parse_args(rest, parsed with { show: parsed.show with { lines: true } })
+        case "-w" then parse_args(rest, parsed with { show: parsed.show with { words: true } })
+        case "-c" then parse_args(rest, parsed with { show: parsed.show with { bytes: true } })
+        case _ then
+          if text.starts_with(arg, "-")
+          then Err(arg)
+          else parse_args(rest, parsed with { files: parsed.files ++ [arg] })
+      end
+  end
+
+-- With no flags, every count is shown.
+fn parse_options(args: List[Text]) -> Result[Options, Text]
+  example parse_options(["a"]) == Ok(Options { show: every_count, files: ["a"] })
+  example parse_options(["-c", "a", "-l", "b", "-c"]) == Ok(Options { show: Show { lines: true, words: false, bytes: true }, files: ["a", "b"] })
+  example parse_options(["a", "-x", "-y"]) == Err("-x")
+  example parse_options(["-lw"]) == Err("-lw")
+= do
+    let parsed = try parse_args(args, Options { show: no_flags, files: [] })
+    Ok(parsed with { show: if parsed.show == no_flags then every_count else parsed.show })
+  end
+
+-- Lines are \n bytes; words are maximal runs of non-whitespace.
+fn count_text(contents: Text) -> Counts
+  ensures result.bytes == text.byte_length(contents)
+  ensures result.lines <= result.bytes and result.words <= result.bytes
+  example count_text("one two\nthree\n") == Counts { lines: 2, words: 3, bytes: 14 }
+  example count_text(" a\tb\r\vc\fd") == Counts { lines: 0, words: 4, bytes: 9 }
+  example count_text("") == zero
+= Counts { lines: text.count(contents, "\n"), words: list.length(text.words(contents)), bytes: text.byte_length(contents) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn sum_counts(all: List[Counts]) -> Counts
+  example sum_counts([Counts { lines: 1, words: 2, bytes: 3 }, Counts { lines: 4, words: 5, bytes: 6 }]) == Counts { lines: 5, words: 7, bytes: 9 }
+= for c in all fold total = zero do
+    add(total, c)
+  end
+
+-- The counts that are shown, in the order lines, words, bytes.
+fn chosen(s: Show, c: Counts) -> List[Int]
+  example chosen(Show { lines: false, words: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 3 }) == [2, 3]
+= (if s.lines then [c.lines] else []) ++ (if s.words then [c.words] else []) ++ (if s.bytes then [c.bytes] else [])
+
+fn shown_count(s: Show) -> Int
+  ensures result >= 0 and result <= 3
+  example shown_count(every_count) == 3
+= list.count([s.lines, s.words, s.bytes], fn (on: Bool) -> Bool = on)
+
+fn digit_count(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digit_count(0) == 1
+  example digit_count(100) == 3
+= text.byte_length(int.to_text(n))
+
+-- 1 for one count of one file; otherwise the digits of the byte total.
+fn column_width(s: Show, file_count: Int, total_bytes: Int) -> Int
+  requires total_bytes >= 0
+  ensures result >= 1
+  example column_width(Show { lines: true, words: false, bytes: false }, 1, 12345) == 1
+  example column_width(every_count, 1, 12345) == 5
+  example column_width(Show { lines: true, words: false, bytes: false }, 2, 12345) == 5
+= if shown_count(s) == 1 and file_count == 1 then 1 else digit_count(total_bytes)
+
+fn format_line(values: List[Int], width: Int, name: Text) -> Text
+  example format_line([2, 3, 14], 2, "f") == " 2  3 14 f"
+  example format_line([7], 1, "total") == "7 total"
+= text.join(list.map(values, fn (n: Int) -> Text = text.pad_left(int.to_text(n), width, " ")) ++ [name], " ")
+
+fn read_counts(entries: List[Entry]) -> List[Counts]
+= list.concat(list.map(entries, fn (e: Entry) -> List[Counts] = match e.counts
+      case Some(c) then [c]
+      case None then []
+    end))
+
+fn measure(name: Text) -> Entry
+  uses fs
+= match fs.read_text(name)
+    case Ok(contents) then Entry { name: name, counts: Some(count_text(contents)) }
+    case Err(_) then Entry { name: name, counts: None }
+  end
+
+fn report(opts: Options) -> Int
+  uses console, fs
+= do
+    let entries = for name in opts.files fold measured = [] do
+      measured ++ [measure(name)]
+    end
+    let found = read_counts(entries)
+    let total = sum_counts(found)
+    let width = column_width(opts.show, list.length(opts.files), total.bytes)
+    for e in entries do
+      match e.counts
+        case Some(c) then console.write_line(format_line(chosen(opts.show, c), width, e.name))
+        case None then console.error_line("wc: {e.name}: No such file or directory")
+      end
+    end
+    if list.length(opts.files) > 1
+    then console.write_line(format_line(chosen(opts.show, total), width, "total"))
+    else ()
+    if list.length(found) == list.length(entries) then 0 else 1
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_options(env.args())
+    case Ok(opts) then report(opts)
+    case Err(arg) then do
+        console.error_line("wc: unknown option '{arg}'")
+        2
+      end
+  end
+
+test "lines and bytes add up over concatenation" forall (a: Text, b: Text)
+= do
+    let whole = count_text(a ++ b)
+    let parts = add(count_text(a), count_text(b))
+    whole.lines == parts.lines and whole.bytes == parts.bytes
+  end
+
+test "words of a concatenation are at most the sum of the parts" forall (a: Text, b: Text)
+= count_text(a ++ b).words <= count_text(a).words + count_text(b).words
+
+test "joining with spaces keeps every word" forall (pieces: List[Text])
+= count_text(text.join(pieces, " ")).words == list.sum(list.map(pieces, fn (p: Text) -> Int = count_text(p).words))
+
+test "the width fits every count" forall (a: Text, b: Text)
+= do
+    let total = add(count_text(a), count_text(b))
+    let width = column_width(every_count, 2, total.bytes)
+    list.all(chosen(every_count, total), fn (n: Int) -> Bool = digit_count(n) <= width)
+  end

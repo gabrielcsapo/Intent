@@ -1,0 +1,46 @@
+-- rule: S12 contracts are part of the meaning
+-- even and odd call each other as their last step 3,000,000 times, one list item each.
+-- The ensures always holds. Before S12, adding it made the program run out of depth,
+-- though plain_even, the same logic without it, ran: every call into even was checked,
+-- and a checked ensures stopped the call being a last step.
+-- expect stdout: true true
+-- expect same-hash: even s12_true_contract_keeps_depth.intent plain_even
+module s12_true_contract_keeps_depth
+use console
+use list
+
+fn even(xs: List[Int]) -> Bool
+  ensures result or not result
+  decreases list.length(xs)
+= match xs
+    case [] then true
+    case [_, ..rest] then odd(rest)
+  end
+
+fn odd(xs: List[Int]) -> Bool
+  decreases list.length(xs)
+= match xs
+    case [] then false
+    case [_, ..rest] then even(rest)
+  end
+
+fn plain_even(xs: List[Int]) -> Bool
+  decreases list.length(xs)
+= match xs
+    case [] then true
+    case [_, ..rest] then plain_odd(rest)
+  end
+
+fn plain_odd(xs: List[Int]) -> Bool
+  decreases list.length(xs)
+= match xs
+    case [] then false
+    case [_, ..rest] then plain_even(rest)
+  end
+
+fn main() -> Unit
+  uses console
+= do
+    let xs = list.map(0 ..< 3000000, fn (i: Int) -> Int = i)
+    console.write_line("{even(xs)} {plain_even(xs)}")
+  end

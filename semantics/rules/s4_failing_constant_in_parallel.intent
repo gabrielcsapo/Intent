@@ -1,0 +1,17 @@
+-- rule: S4 par_map has map's outcome
+-- A constant that fails fails the same way for every item that reads it, never as
+-- "depends on itself".
+-- expect stderr-has: integer overflow
+-- expect exit: 1
+module s4_failing_constant_in_parallel
+use console
+use list
+
+const huge: Int = 4000000000 * 4000000000
+
+fn scaled(x: Int) -> Int
+= x + huge
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.sum(list.par_map(0 ..< 70000, scaled))}")

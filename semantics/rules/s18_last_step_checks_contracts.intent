@@ -1,0 +1,23 @@
+-- rule: S18 a compiled call hands its last step back with the checks still owed
+-- 'via' is called directly and goes round itself; its last step calls 'wrong', which is in
+-- another recursion group, so its ensures is checked (rule S12), and fails, as it does in
+-- the evaluator.
+-- expect stdout: 7
+-- expect stderr-has: ensures
+-- expect exit: 1
+module s18_last_step_checks_contracts
+use console
+
+fn wrong(n: Int) -> Int
+  ensures result >= 0
+= n - 1
+
+fn via(n: Int, k: Int) -> Int
+= if n > 0 then via(n - 1, k) else wrong(k)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{via(100000, 8)}")
+    console.write_line("{via(100000, 0)}")
+  end

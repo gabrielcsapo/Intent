@@ -1,0 +1,11 @@
+module fs
+effect
+
+extern fn read_text(path: Text) -> Result[Text, Text]
+  uses fs
+= "intent_fs_read_text"
+
+-- Path first, then the contents.
+extern fn write_text(path: Text, contents: Text) -> Result[Unit, Text]
+  uses fs
+= "intent_fs_write_text"

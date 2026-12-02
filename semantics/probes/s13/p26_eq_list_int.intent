@@ -1,0 +1,6 @@
+module p26_eq_list_int
+use console
+
+fn main() -> Unit
+  uses console
+= console.write_line(if [1] == 1 then "eq" else "ne")

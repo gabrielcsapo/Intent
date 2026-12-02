@@ -1,0 +1,66 @@
+module int
+
+-- Whole numbers. Int is 64-bit and overflow is an error, in the core.
+-- Division comes in two named roundings, so no call has to guess which one it gets.
+
+extern fn to_text(n: Int) -> Text
+  example to_text(-42) == "-42"
+= "intent_int_to_text"
+
+-- An optional '-', then one or more digits; no spaces and no '+'. None on overflow.
+extern fn parse(s: Text) -> Option[Int]
+  example parse("-17") == Some(-17)
+  example parse("+1") == None
+= "intent_int_parse"
+
+-- One or more digits and nothing else, so never negative. For ports, counts and lengths.
+extern fn parse_natural(s: Text) -> Option[Int]
+  example parse_natural("8080") == Some(8080)
+  example parse_natural("-1") == None
+= "intent_int_parse_natural"
+
+-- Rounds toward minus infinity.
+extern fn floor_div(a: Int, b: Int) -> Int
+  example floor_div(-7, 2) == -4
+= "intent_int_floor_div"
+
+extern fn floor_mod(a: Int, b: Int) -> Int
+  example floor_mod(-7, 2) == 1
+= "intent_int_floor_mod"
+
+-- Rounds toward zero.
+extern fn trunc_div(a: Int, b: Int) -> Int
+  example trunc_div(-7, 2) == -3
+= "intent_int_trunc_div"
+
+extern fn trunc_rem(a: Int, b: Int) -> Int
+  example trunc_rem(-7, 2) == -1
+= "intent_int_trunc_rem"
+
+fn max(a: Int, b: Int) -> Int
+  ensures result >= a and result >= b
+  example max(3, -5) == 3
+= if a >= b then a else b
+
+fn min(a: Int, b: Int) -> Int
+  ensures result <= a and result <= b
+  example min(3, -5) == -5
+= if a <= b then a else b
+
+fn abs(n: Int) -> Int
+  ensures result >= 0
+  example abs(-4) == 4
+= if n < 0 then -n else n
+
+-- How many decimal digits n has, not counting a '-'; the width of a column of numbers.
+fn digit_count(n: Int) -> Int
+  ensures result >= 1 and result <= 19
+  decreases abs(trunc_div(n, 10))
+  example digit_count(0) == 1
+  example digit_count(1234) == 4
+  example digit_count(-56) == 2
+= if n > -10 and n < 10 then 1 else 1 + digit_count(trunc_div(n, 10))
+
+-- Showing a number in text is the same as converting it.
+law to_text_in_text(n: Int)
+= "{n}" == to_text(n)

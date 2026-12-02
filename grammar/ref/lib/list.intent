@@ -1,0 +1,144 @@
+module list
+
+-- List[T] is an immutable sequence. Functions passed to map, filter and the
+-- rest are pure; to run an effect for each item, loop with 'for'.
+
+extern fn length[T](xs: List[T]) -> Int
+  example length([1, 2, 3]) == 3
+= "intent_list_length"
+
+-- From 0.
+extern fn get[T](xs: List[T], i: Int) -> Option[T]
+  example get([5, 6], 1) == Some(6)
+  example get([5, 6], 2) == None
+= "intent_list_get"
+
+fn first[T](xs: List[T]) -> Option[T]
+  example first([5, 6]) == Some(5)
+= get(xs, 0)
+
+fn last[T](xs: List[T]) -> Option[T]
+  example last([5, 6]) == Some(6)
+  example last([]) == None
+= get(xs, length(xs) - 1)
+
+extern fn map[T, U](xs: List[T], f: fn(T) -> U) -> List[U]
+  example map([1, 2], fn (x: Int) -> Int = x * 10) == [10, 20]
+= "intent_list_map"
+
+-- Same meaning and same hash as map; uses every core.
+extern fn par_map[T, U](xs: List[T], f: fn(T) -> U) -> List[U]
+  example par_map([1, 2], fn (x: Int) -> Int = x * 10) == [10, 20]
+= "intent_list_par_map"
+
+fn filter[T](xs: List[T], keep: fn(T) -> Bool) -> List[T]
+  ensures length(result) <= length(xs)
+  example filter([1, 2, 3], fn (x: Int) -> Bool = x > 1) == [2, 3]
+= for x in xs fold kept = [] do
+    if keep(x) then kept ++ [x] else kept
+  end
+
+fn count[T](xs: List[T], matches: fn(T) -> Bool) -> Int
+  ensures result >= 0 and result <= length(xs)
+  example count([1, 2, 3], fn (x: Int) -> Bool = x > 1) == 2
+= for x in xs fold n = 0 do
+    if matches(x) then n + 1 else n
+  end
+
+fn any[T](xs: List[T], matches: fn(T) -> Bool) -> Bool
+  example any([1, 2, 3], fn (x: Int) -> Bool = x > 2)
+  example not any([], fn (x: Int) -> Bool = x > 2)
+= match xs
+    case [] then false
+    case [x, ..rest] then if matches(x) then true else any(rest, matches)
+  end
+
+fn all[T](xs: List[T], matches: fn(T) -> Bool) -> Bool
+  example all([1, 2, 3], fn (x: Int) -> Bool = x > 0)
+  example all([], fn (x: Int) -> Bool = x > 0)
+= match xs
+    case [] then true
+    case [x, ..rest] then if matches(x) then all(rest, matches) else false
+  end
+
+-- The first match.
+fn find[T](xs: List[T], matches: fn(T) -> Bool) -> Option[T]
+  example find([1, 2, 3], fn (x: Int) -> Bool = x > 1) == Some(2)
+= match xs
+    case [] then None
+    case [x, ..rest] then if matches(x) then Some(x) else find(rest, matches)
+  end
+
+fn contains[T](xs: List[T], x: T) -> Bool
+  example contains(["a", "b"], "b")
+= match xs
+    case [] then false
+    case [y, ..rest] then if y == x then true else contains(rest, x)
+  end
+
+fn sum(xs: List[Int]) -> Int
+  example sum([1, 2, 3]) == 6
+= for x in xs fold total = 0 do
+    total + x
+  end
+
+-- Ascending and stable.
+extern fn sort[T](xs: List[T]) -> List[T]
+  example sort([3, 1, 2]) == [1, 2, 3]
+= "intent_list_sort"
+
+extern fn reverse[T](xs: List[T]) -> List[T]
+  example reverse([1, 2]) == [2, 1]
+= "intent_list_reverse"
+
+-- n >= 0; past the end is fine.
+extern fn take[T](xs: List[T], n: Int) -> List[T]
+  example take([1, 2, 3], 5) == [1, 2, 3]
+= "intent_list_take"
+
+extern fn drop[T](xs: List[T], n: Int) -> List[T]
+  example drop([1, 2, 3], 2) == [3]
+= "intent_list_drop"
+
+fn concat[T](lists: List[List[T]]) -> List[T]
+  example concat([[1], [], [2, 3]]) == [1, 2, 3]
+= for xs in lists fold joined = [] do
+    joined ++ xs
+  end
+
+-- Laws. Each one says its right side means its left side: the hash reads the right side
+-- as the left, a loop shaped like a right side is written as the call on the left, and
+-- 'intent-ref test lib/list.intent' checks each law on generated inputs.
+
+law map_loop[T, U](xs: List[T], f: fn(T) -> U)
+= map(xs, f)
+  == (for x in xs fold acc = [] do
+      acc ++ [f(x)]
+    end)
+
+law filter_loop[T](xs: List[T], keep: fn(T) -> Bool)
+= filter(xs, keep)
+  == (for x in xs fold kept = [] do
+      if keep(x) then kept ++ [x] else kept
+    end)
+
+law count_loop[T](xs: List[T], matches: fn(T) -> Bool)
+= count(xs, matches)
+  == (for x in xs fold n = 0 do
+      if matches(x) then n + 1 else n
+    end)
+
+law sum_loop(xs: List[Int])
+= sum(xs)
+  == (for x in xs fold total = 0 do
+      total + x
+    end)
+
+law sum_map_loop[T](xs: List[T], f: fn(T) -> Int)
+= sum(map(xs, f))
+  == (for x in xs fold total = 0 do
+      total + f(x)
+    end)
+
+law par_map_is_map[T, U](xs: List[T], f: fn(T) -> U)
+= map(xs, f) == par_map(xs, f)

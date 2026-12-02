@@ -1,0 +1,12 @@
+module g14_nested_match
+use console
+fn f(o: Result[Option[Int], Text]) -> Int
+= match o
+    case Ok(Some(n)) then n
+    case Ok(None) then 0
+    case Err(e) then e
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f(Ok(None))}")

@@ -1,0 +1,24 @@
+-- rule: S18 a compiled body counts the evaluator's levels
+-- walk(n) counts its block, its match, the inner block, the call and its frame (2), 6 levels a call, all
+-- compiled in the native build. 666665 calls is the deepest that fits, in every build.
+-- expect stdout: 666665
+-- expect exit: 0
+module s18_depth_in_a_block_666665
+use console
+
+fn walk(n: Int) -> Int
+  decreases n
+= do
+    let m = n - 1
+    match n
+      case 0 then 0
+      case _ then do
+          let r = walk(m)
+          r + 1
+        end
+    end
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{walk(666665)}")

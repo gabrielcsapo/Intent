@@ -1,0 +1,16 @@
+-- rule: S19 a written measure stays when it isn't the one check works out
+-- Check would work out 'decreases n' for down, but this one says 'decreases n + 1'. That is a
+-- different measure, so it is a different spec: check keeps it and fmt leaves it in. Its
+-- logic hash is the worked-out down's; its spec hash is not.
+-- expect stdout: 8
+module s19_other_measure_is_kept
+use console
+
+fn down(n: Int) -> Int
+  requires n >= 0
+  decreases n + 1
+= if n == 0 then 0 else 2 + down(n - 1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{down(4)}")

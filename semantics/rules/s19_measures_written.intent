@@ -1,0 +1,45 @@
+-- rule: S19 every recursion says why it finishes
+-- The same four functions as s19_measures_worked_out, with their measures written out.
+-- Check works out each of the four itself, so it says so for each, and fmt leaves them out.
+-- expect stdout: 6 4 8 3
+-- expect stderr-has: check works out 'decreases list.length(xs)' for 'total' by itself, so leave it out
+-- expect stderr-has: check works out 'decreases list.length(a) + list.length(b)' for 'merge' by itself
+-- expect stderr-has: check works out 'decreases n' for 'down' by itself
+-- expect stderr-has: check works out 'decreases text.byte_length(t) - i' for 'up' by itself
+-- expect exit: 0
+-- expect fmt-removes: 4
+module s19_measures_written
+use console
+use list
+use text
+
+fn total(xs: List[Int], acc: Int) -> Int
+  decreases list.length(xs)
+= match xs
+    case [] then acc
+    case [x, ..rest] then total(rest, acc + x)
+  end
+
+fn merge(a: List[Int], b: List[Int]) -> List[Int]
+  decreases list.length(a) + list.length(b)
+= match a
+    case [] then b
+    case [x, ..xs] then
+      match b
+        case [] then a
+        case [y, ..ys] then if x <= y then [x] ++ merge(xs, b) else [y] ++ merge(a, ys)
+      end
+  end
+
+fn down(n: Int) -> Int
+  requires n >= 0
+  decreases n
+= if n == 0 then 0 else 2 + down(n - 1)
+
+fn up(t: Text, i: Int) -> Int
+  decreases text.byte_length(t) - i
+= if i < text.byte_length(t) then 1 + up(t, i + 1) else 0
+
+fn main() -> Unit
+  uses console
+= console.write_line("{total([1, 2, 3], 0)} {list.length(merge([1, 4], [2, 3]))} {down(4)} {up("abc", 0)}")

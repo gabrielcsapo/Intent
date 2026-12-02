@@ -1,0 +1,25 @@
+module console
+effect
+
+-- Standard output, flushed at every line end.
+extern fn write(s: Text) -> Unit
+  uses console
+= "intent_console_write"
+
+extern fn write_line(s: Text) -> Unit
+  uses console
+= "intent_console_write_line"
+
+-- Standard error, for messages that are not the program's output.
+extern fn error(s: Text) -> Unit
+  uses console
+= "intent_console_error"
+
+extern fn error_line(s: Text) -> Unit
+  uses console
+= "intent_console_error_line"
+
+-- None at the end of input.
+extern fn read_line() -> Option[Text]
+  uses console
+= "intent_console_read_line"

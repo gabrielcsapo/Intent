@@ -1,0 +1,18 @@
+module p08
+use console
+use task
+
+fn say(who: Text, n: Int) -> Int
+  uses console
+= for i in 0 ..< n fold k = 0 do
+    console.write_line("{who} {i}")
+    k + 1
+  end
+
+fn main() -> Unit
+  uses console, task
+= do
+    let a = task.spawn(fn () -> Int uses console = say("a", 200))
+    let b = task.spawn(fn () -> Int uses console = say("b", 200))
+    console.write_line("joined {task.join(a) + task.join(b)}")
+  end

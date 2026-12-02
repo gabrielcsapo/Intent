@@ -1,0 +1,168 @@
+module text
+use int
+use option
+
+-- Text is immutable bytes, normally UTF-8. Positions count bytes unless a name
+-- says otherwise, and names say exactly what they count: byte_length and
+-- char_count, never a bare length. Whitespace means exactly six bytes: space,
+-- tab, \n, \v, \f and \r.
+
+-- What compare gives: other modules write text.Order and text.Less.
+type Order = Less | Equal | Greater
+
+-- What split_once gives: the text before and after the separator.
+type Split = { before: Text, after: Text }
+
+extern fn byte_length(t: Text) -> Int
+  example byte_length("héllo") == 6
+= "intent_text_byte_length"
+
+-- Code points.
+extern fn char_count(t: Text) -> Int
+  example char_count("héllo") == 5
+= "intent_text_char_count"
+
+-- The six whitespace bytes: space, tab, \n, \v, \f and \r.
+fn is_whitespace(byte: Int) -> Bool
+  example is_whitespace(32)
+  example not is_whitespace(65)
+= byte == 32 or (byte >= 9 and byte <= 13)
+
+-- The byte at a position, or None past either end.
+extern fn byte_at(t: Text, i: Int) -> Option[Int]
+  example byte_at("Az", 1) == Some(122)
+  example byte_at("Az", 2) == None
+= "intent_text_byte_at"
+
+-- Each byte, 0 to 255.
+extern fn bytes(t: Text) -> List[Int]
+  example bytes("Az") == [65, 122]
+= "intent_text_bytes"
+
+-- Each code point, as a one-character text.
+extern fn chars(t: Text) -> List[Text]
+  example chars("hé") == ["h", "é"]
+= "intent_text_chars"
+
+-- At every separator; empty pieces are kept.
+extern fn split(t: Text, sep: Text) -> List[Text]
+  example split("a,,b", ",") == ["a", "", "b"]
+= "intent_text_split"
+
+-- At the first separator.
+extern fn split_once(t: Text, sep: Text) -> Option[Split]
+  example split_once("k=v=w", "=") == Some(Split { before: "k", after: "v=w" })
+= "intent_text_split_once"
+
+-- Split on runs of whitespace, empty pieces dropped: list.length(words(t)) counts words.
+extern fn words(t: Text) -> List[Text]
+  example words("  one\ttwo\n") == ["one", "two"]
+= "intent_text_words"
+
+extern fn join(pieces: List[Text], sep: Text) -> Text
+  example join(["a", "b"], ", ") == "a, b"
+= "intent_text_join"
+
+-- Non-overlapping occurrences.
+extern fn count(t: Text, part: Text) -> Int
+  example count("aaaa", "aa") == 2
+= "intent_text_count"
+
+fn contains(t: Text, part: Text) -> Bool
+  example contains("header", "ad")
+= find(t, part) is Some
+
+fn starts_with(t: Text, prefix: Text) -> Bool
+  example starts_with("GET /", "GET")
+= slice(t, 0, byte_length(prefix)) == Some(prefix)
+
+fn ends_with(t: Text, suffix: Text) -> Bool
+  example ends_with("a.intent", ".intent")
+  example not ends_with("t", ".intent")
+= slice(t, byte_length(t) - byte_length(suffix), byte_length(t)) == Some(suffix)
+
+-- The rest after the prefix, or None.
+fn strip_prefix(t: Text, prefix: Text) -> Option[Text]
+  example strip_prefix("--lines", "--") == Some("lines")
+  example strip_prefix("lines", "--") == None
+= if starts_with(t, prefix) then slice(t, byte_length(prefix), byte_length(t)) else None
+
+-- Byte position of the first match.
+extern fn find(t: Text, part: Text) -> Option[Int]
+  example find("a=b", "=") == Some(1)
+= "intent_text_find"
+
+-- Byte position of the first match at or after start, counted from the start of t.
+-- For a buffer that grows: search only the bytes that arrived since the last search.
+extern fn find_from(t: Text, part: Text, start: Int) -> Option[Int]
+  requires start >= 0
+  example find_from("a=b=c", "=", 2) == Some(3)
+  example find_from("a=b", "=", 2) == None
+  example find_from("ab", "b", 9) == None
+= "intent_text_find_from"
+
+-- Bytes [from, until); None if out of range.
+extern fn slice(t: Text, from: Int, until: Int) -> Option[Text]
+  example slice("hello", 1, 3) == Some("el")
+  example slice("hello", 3, 9) == None
+= "intent_text_slice"
+
+-- Removes whitespace from both ends.
+fn trim(t: Text) -> Text
+  example trim(" \tx y\r\n") == "x y"
+  example trim("   ") == ""
+= do
+    let start = skip_whitespace(t, 0, 1)
+    let stop = skip_whitespace(t, byte_length(t) - 1, -1)
+    if start > stop then "" else option.unwrap_or(slice(t, start, stop + 1), "")
+  end
+
+-- The first position from i, moving by step, whose byte is not whitespace;
+-- one step past the end when there is none.
+fn skip_whitespace(t: Text, i: Int, step: Int) -> Int
+  decreases if step > 0 then byte_length(t) - i else i + 1
+= match byte_at(t, i)
+    case Some(b) then if is_whitespace(b) then skip_whitespace(t, i + step, step) else i
+    case None then i
+  end
+
+-- Only A to Z change.
+extern fn ascii_lower(t: Text) -> Text
+  example ascii_lower("Content-Type") == "content-type"
+= "intent_text_ascii_lower"
+
+-- Only a to z change.
+extern fn ascii_upper(t: Text) -> Text
+  example ascii_upper("get") == "GET"
+= "intent_text_ascii_upper"
+
+-- Every occurrence.
+extern fn replace(t: Text, old: Text, new: Text) -> Text
+  example replace("a-b-c", "-", "+") == "a+b+c"
+= "intent_text_replace"
+
+fn repeat(t: Text, times: Int) -> Text
+  requires times >= 0
+  ensures byte_length(result) == byte_length(t) * times
+  decreases times
+  example repeat("ab", 3) == "ababab"
+  example repeat("ab", 0) == ""
+= if times == 0
+  then ""
+  else do
+      let half = repeat(t, int.floor_div(times, 2))
+      if int.floor_mod(times, 2) == 0 then half ++ half else half ++ half ++ t
+    end
+
+-- Pads on the left to a width in bytes with a one-byte fill; text that is
+-- already that wide comes back unchanged.
+fn pad_left(t: Text, width: Int, fill: Text) -> Text
+  requires byte_length(fill) == 1
+  example pad_left("7", 3, " ") == "  7"
+  example pad_left("1234", 3, " ") == "1234"
+= if byte_length(t) >= width then t else repeat(fill, width - byte_length(t)) ++ t
+
+-- Byte order.
+extern fn compare(a: Text, b: Text) -> Order
+  example compare("a", "b") == Less
+= "intent_text_compare"

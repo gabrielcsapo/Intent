@@ -1,0 +1,25 @@
+-- rule: S19 a call within a recursion group makes its 'decreases' smaller
+-- wait calls itself with the same n as its last step, which used to loop for ever without
+-- growing. Its measure doesn't go down, so the second call fails instead of hanging. The
+-- mutual pair ping and pong is checked the same way across the group.
+-- expect stdout: ready
+-- expect stderr-has: decreases 'pong' broken: decreases n
+-- expect stderr-has: it is 2, and the call before was 2
+-- expect exit: 1
+module s19_hang_is_a_failure
+use console
+
+fn ping(n: Int) -> Int
+  decreases n
+= if n == 0 then 0 else pong(n)
+
+fn pong(n: Int) -> Int
+  decreases n
+= ping(n - 1)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("ready")
+    console.write_line("{ping(2)}")
+  end

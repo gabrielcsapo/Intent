@@ -1,0 +1,73 @@
+-- rule: S18 a compiled body takes the evaluator's steps
+-- Each line uses steps the native build compiles inline or through the evaluator's own
+-- helpers: loops over ranges and lists, folds, matches on numbers, booleans, constructors
+-- and lists, calls through function values, a last-step recursion a million deep, try,
+-- 'with', '[x] ++ rest' and holes. Every build prints the same lines.
+-- expect stdout: 962 24 2 true
+-- expect stdout: zero one many many
+-- expect stdout: 1000000 7 -1
+-- expect stdout: 12 3 true false
+-- expect stdout: 2 6 x=4
+-- expect exit: 0
+module s18_compiled_steps
+use console
+use int
+use list
+use option
+
+type Shape = Circle(r: Int) | Rect(w: Int, h: Int)
+
+type Pt = { x: Int, y: Int }
+
+fn name(n: Int) -> Text
+= match n
+    case 0 then "zero"
+    case 1 then "one"
+    case _ then "many"
+  end
+
+fn area(s: Shape) -> Int
+= match s
+    case Circle(r) then 3 * r * r
+    case Rect(w, h) then w * h
+  end
+
+fn count(n: Int, acc: Int) -> Int
+  decreases n
+= if n == 0 then acc else count(n - 1, acc + 1)
+
+fn half(n: Int) -> Option[Int]
+= if int.floor_mod(n, 2) == 0 then Some(int.floor_div(n, 2)) else None
+
+fn halve_twice(n: Int) -> Option[Int]
+= do
+    let a = try half(n)
+    let b = try half(a)
+    Some(b)
+  end
+
+fn rev(xs: List[Int]) -> List[Int]
+= match xs
+    case [] then []
+    case [x, ..rest] then rev(rest) ++ [x]
+  end
+
+fn main() -> Unit
+  uses console
+= do
+    let total = for i in 1 ..= 100 fold s = 0 do
+        if s > 1000 then s - i else s + i
+      end
+    let dbl = fn (x: Int) -> Int = x * 2
+    let sq = for x in [1, 2, 3, 4] fold s = 0 do
+        s + dbl(x) + 1
+      end
+    console.write_line("{total} {sq} {list.length([Circle(1), Rect(2, 3)])} {list.first(rev([1, 2, 3])) == Some(3)}")
+    console.write_line("{name(0)} {name(1)} {name(2)} {name(-5)}")
+    console.write_line("{count(1000000, 0)} {option.unwrap_or(halve_twice(28), -1)} {option.unwrap_or(halve_twice(6), -1)}")
+    let p = Pt { x: 1, y: 2 }
+    let q = p with { x: 4 }
+    let both = area(Circle(1)) + area(Rect(1, 3)) + q.x - p.x - 3
+    console.write_line("{both + 6} {list.length([1] ++ [2, 3])} {Circle(2) is Circle} {Rect(1, 1) is Circle or false}")
+    console.write_line("{p.y} {area(Rect(2, 3))} x={q.x}")
+  end

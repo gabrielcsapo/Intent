@@ -1,0 +1,14 @@
+-- rule: S20 every turn of a 'for' is a step
+-- main's call is one step and the 'for' over 2,000 numbers would take 2,000 more, so with a
+-- budget of 1,000 its 1,000th turn fails, in every build, whether the body is evaluated or
+-- compiled.
+-- expect run-options: --steps=1000
+-- expect stderr-has: a 'for' in 'main' took more than 1000 steps since the last effect
+-- expect exit: 1
+module s20_steps_in_a_for
+use console
+use int
+
+fn main() -> Unit
+  uses console
+= console.write_line("{for i in 0 ..< 2000 fold s = 0 do int.floor_mod(s * 7 + i, 999983) end}")

@@ -1,0 +1,28 @@
+-- rule: S20 each item of list.par_map starts from the map's steps, and the items' steps add up
+-- With a budget of 1,000, each item of walk costs its call, loop's call and n turns of the
+-- 'for'. Three items of 300 cost 906, so the first line prints. Three items of 340 cost
+-- 1,026 together, though each alone fits, so the map fails after its last item, at the same
+-- step in list.map and list.par_map (s20_steps_in_a_map and s20_steps_in_a_par_map).
+-- expect run-options: --steps=1000
+-- expect stdout: 3
+-- expect stderr-has: the items of this map took more than 1000 steps since the last effect
+-- expect exit: 1
+module s20_steps_in_a_par_map
+use console
+use int
+use list
+
+fn loop(n: Int) -> Int
+= for i in 0 ..< n fold s = 0 do
+    int.floor_mod(s * 3 + i, 1000003)
+  end
+
+fn walk(n: Int) -> Int
+= loop(n)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{list.length(list.filter(list.par_map([300, 300, 300], walk), fn (x: Int) -> Bool = x > 100000))}")
+    console.write_line("{list.length(list.par_map([340, 340, 340], walk))}")
+  end

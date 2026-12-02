@@ -1,0 +1,12 @@
+-- Three mistakes. `intent check` finds a concrete input for each.
+
+fn abs(x: Int) -> Int
+  ensures result >= 0
+= if x < 0 then x else x            -- bug: forgot to negate
+
+fn average(total: Int, count: Int) -> Int
+= trunc_div(total, count)            -- bug: count can be 0
+
+fn clamp_percent(x: Int) -> Int
+  ensures result >= 0 and result <= 100
+= if x > 100 then 100 else x         -- bug: negatives slip through

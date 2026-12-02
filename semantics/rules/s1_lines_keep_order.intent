@@ -1,0 +1,24 @@
+-- rule: S1 one effect per expression
+-- Effects on their own lines happen in written order; one effect may sit among pure parts.
+-- expect stdout: a
+-- expect stdout: b
+-- expect stdout: c
+-- expect stdout: 3 6 c
+-- expect exit: 0
+module s1_lines_keep_order
+use console
+
+fn tick(label: Text, n: Int) -> Int
+  uses console
+= do
+    console.write_line(label)
+    n
+  end
+
+fn main() -> Unit
+  uses console
+= do
+    let x = tick("a", 1)
+    let y = tick("b", 2)
+    console.write_line("{x + y} {2 * 3} {if tick("c", 0) == 0 then "c" else "?"}")
+  end

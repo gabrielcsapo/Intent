@@ -1,0 +1,11 @@
+module g01_poly_let
+use console
+use list
+
+fn main() -> Unit
+  uses console
+= do
+    let a = list.reverse([1, 2])
+    let b = list.reverse(["x"])
+    console.write_line("{list.length(a)} {list.length(b)}")
+  end

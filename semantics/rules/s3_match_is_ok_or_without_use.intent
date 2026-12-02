@@ -1,0 +1,23 @@
+-- rule: S3 laws must be sound
+-- A file with no 'use option' still has option's laws, so its two-case match over an
+-- Option hashes as option.ok_or's call.
+-- expect stdout: 1 err 2
+-- expect same-hash: to_result s3_ok_or_call.intent to_result
+module s3_match_is_ok_or_without_use
+use console
+
+fn to_result(o: Option[Int], d: Int) -> Result[Int, Int]
+= match o
+    case Some(x) then Ok(x)
+    case None then Err(d)
+  end
+
+fn show(r: Result[Int, Int]) -> Text
+= match r
+    case Ok(v) then "{v}"
+    case Err(e) then "err {e}"
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{show(to_result(Some(1), 2))} {show(to_result(None, 2))}")

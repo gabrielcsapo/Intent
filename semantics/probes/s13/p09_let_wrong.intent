@@ -1,0 +1,12 @@
+module p09_let_wrong
+use console
+
+fn f(x: Int) -> Int
+= do
+    let y = "a"
+    y
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f(1)}")

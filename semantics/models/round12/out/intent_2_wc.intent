@@ -1,0 +1,128 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of Unix wc: wc [-l] [-w] [-c] FILE...
+
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Entry = { name: Text, counts: Option[Counts] }
+
+type Args = { show: Show, files: List[Text], unknown: Option[Text] }
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+fn add_arg(acc: Args, arg: Text) -> Args
+= if acc.unknown is Some
+  then acc
+  else
+    match arg
+      case "-l" then acc with { show: acc.show with { lines: true } }
+      case "-w" then acc with { show: acc.show with { words: true } }
+      case "-c" then acc with { show: acc.show with { bytes: true } }
+      case _ then
+        if text.starts_with(arg, "-")
+        then acc with { unknown: Some(arg) }
+        else acc with { files: acc.files ++ [arg] }
+    end
+
+fn parse_args(args: List[Text]) -> Args
+  example parse_args(["a", "-w", "b"]).files == ["a", "b"]
+  example parse_args(["a", "-x", "-y"]).unknown == Some("-x")
+= for arg in args fold acc = Args { show: no_flags, files: [], unknown: None } do
+    add_arg(acc, arg)
+  end
+
+-- No flags means all three counts.
+fn chosen(show: Show) -> Show
+= if show.lines or show.words or show.bytes
+  then show
+  else Show { lines: true, words: true, bytes: true }
+
+fn count_text(content: Text) -> Counts
+  example count_text("a b\nc\n") == Counts { lines: 2, words: 3, bytes: 6 }
+  example count_text("") == Counts { lines: 0, words: 0, bytes: 0 }
+= Counts {
+    lines: text.count(content, "\n"),
+    words: list.length(text.words(content)),
+    bytes: text.byte_length(content),
+  }
+
+-- The chosen counts, always in the order lines, words, bytes.
+fn shown_values(show: Show, counts: Counts) -> List[Int]
+= (if show.lines then [counts.lines] else [])
+  ++ (if show.words then [counts.words] else [])
+  ++ (if show.bytes then [counts.bytes] else [])
+
+fn format_line(values: List[Int], column_width: Int, label: Text) -> Text
+  example format_line([1, 22], 3, "f") == "  1  22 f"
+= text.join(
+    list.map(values, fn (n: Int) -> Text = text.pad_left("{n}", column_width, " ")) ++ [label],
+    " ",
+  )
+
+fn read_entry(name: Text) -> Entry
+  uses fs
+= match fs.read_text(name)
+    case Ok(content) then Entry { name: name, counts: Some(count_text(content)) }
+    case Err(_) then Entry { name: name, counts: None }
+  end
+
+fn read_counts(entries: List[Entry]) -> List[Counts]
+= for e in entries fold found = [] do
+    match e.counts
+      case Some(c) then found ++ [c]
+      case None then found
+    end
+  end
+
+fn sum_counts(all: List[Counts]) -> Counts
+= Counts {
+    lines: list.sum(list.map(all, fn (c: Counts) -> Int = c.lines)),
+    words: list.sum(list.map(all, fn (c: Counts) -> Int = c.words)),
+    bytes: list.sum(list.map(all, fn (c: Counts) -> Int = c.bytes)),
+  }
+
+fn report(show: Show, files: List[Text]) -> Int
+  uses console, fs
+= do
+    let entries = for name in files fold acc = [] do
+        acc ++ [read_entry(name)]
+      end
+    let read = read_counts(entries)
+    let total = sum_counts(read)
+    let one_count = list.length(shown_values(show, total)) == 1
+    let column_width = if one_count and list.length(files) == 1
+      then 1
+      else int.digit_count(total.bytes)
+    for e in entries do
+      match e.counts
+        case Some(c) then
+          console.write_line(format_line(shown_values(show, c), column_width, e.name))
+        case None then console.error_line("wc: {e.name}: No such file or directory")
+      end
+    end
+    if list.length(files) > 1
+    then console.write_line(format_line(shown_values(show, total), column_width, "total"))
+    else ()
+    if list.length(read) < list.length(entries) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let parsed = parse_args(env.args())
+    match parsed.unknown
+      case Some(arg) then do
+          console.error_line("wc: unknown option '{arg}'")
+          2
+        end
+      case None then report(chosen(parsed.show), parsed.files)
+    end
+  end

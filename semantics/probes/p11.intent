@@ -1,0 +1,7 @@
+module p11
+use console
+use text
+
+fn main() -> Unit
+  uses console
+= console.write_line("{text.byte_length(text.repeat("ab", 4611686018427387904))}")

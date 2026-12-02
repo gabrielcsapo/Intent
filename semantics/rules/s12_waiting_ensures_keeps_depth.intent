@@ -1,0 +1,35 @@
+-- rule: S12 contracts are part of the meaning
+-- spin and bounce call each other as their last step 1,500,000 times, through a function
+-- value, so they are not one recursion group, and the call that enters bounce is checked.
+-- Its ensures waits for the final result instead of stopping the last step, so the program
+-- runs as far as plain_spin, the same logic with no ensures. (Since S16 the chain's later
+-- calls into bounce check nothing; s16_function_value_chain_keeps_depth goes past the limit.
+-- They use forever because since S19 only forever code keeps such a chain flat.)
+-- expect stdout: 0 0
+-- expect same-hash: spin s12_waiting_ensures_keeps_depth.intent plain_spin
+module s12_waiting_ensures_keeps_depth
+use console
+
+fn bounce(n: Int, k: (fn(Int) -> Int uses forever)) -> Int
+  uses forever
+  ensures result == 0
+= if n == 0 then 0 else k(n - 1)
+
+fn spin(n: Int) -> Int
+  uses forever
+= bounce(n, spin)
+
+fn plain_bounce(n: Int, k: (fn(Int) -> Int uses forever)) -> Int
+  uses forever
+= if n == 0 then 0 else k(n - 1)
+
+fn plain_spin(n: Int) -> Int
+  uses forever
+= plain_bounce(n, plain_spin)
+
+fn main() -> Unit
+  uses console, forever
+= do
+    let a = spin(1500000)
+    console.write_line("{a} {plain_spin(1500000)}")
+  end

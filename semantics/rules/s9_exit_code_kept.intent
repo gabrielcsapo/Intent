@@ -1,0 +1,12 @@
+-- rule: S9 no silent overflow
+-- expect stdout: bye
+-- expect exit: 42
+module s9_exit_code_kept
+use console
+
+fn main() -> Int
+  uses console
+= do
+    console.write_line("bye")
+    42
+  end

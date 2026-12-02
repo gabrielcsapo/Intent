@@ -1,0 +1,22 @@
+-- rule: S20 a task takes at most a fixed number of steps between two effects
+-- With a budget of 1,000 steps, count(998) takes 999 calls and main's own call makes 1,000.
+-- Writing the line is an effect, so count(999) starts afresh and takes 1,000. count(1000)
+-- takes 1,001 and fails at its last call, in every build, instead of running on.
+-- expect run-options: --steps=1000
+-- expect stdout: 998
+-- expect stdout: 999
+-- expect stderr-has: 'count' took more than 1000 steps since the last effect
+-- expect exit: 1
+module s20_steps_between_effects
+use console
+
+fn count(n: Int, acc: Int) -> Int
+= if n <= 0 then acc else count(n - 1, acc + 1)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{count(998, 0)}")
+    console.write_line("{count(999, 0)}")
+    console.write_line("{count(1000, 0)}")
+  end

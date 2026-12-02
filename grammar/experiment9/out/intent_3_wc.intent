@@ -1,0 +1,151 @@
+module wc
+use console
+use env
+use fs
+use list
+use text
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- Which counts to show.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Args = { show: Show, files: List[Text] }
+
+-- What reading one file gave.
+type Outcome = Counted(name: Text, counts: Counts) | Missing(name: Text)
+
+const no_counts: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const all_flags: Show = Show { lines: true, words: true, bytes: true }
+
+fn count_text(contents: Text) -> Counts
+  ensures result.lines >= 0 and result.words >= 0 and result.bytes == text.byte_length(contents)
+  example count_text("") == Counts { lines: 0, words: 0, bytes: 0 }
+  example count_text("one two\nthree\n") == Counts { lines: 2, words: 3, bytes: 14 }
+  example count_text(" a\tb\r\n\vc\fd") == Counts { lines: 1, words: 4, bytes: 10 }
+= Counts {
+    lines: text.count(contents, "\n"),
+    words: list.length(text.words(contents)),
+    bytes: text.byte_length(contents),
+  }
+
+fn add(a: Counts, b: Counts) -> Counts
+  ensures result.bytes == a.bytes + b.bytes
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+-- Flags anywhere, in any order, any number of times; the first other argument
+-- starting with '-' is the error.
+fn parse_args(args: List[Text], chosen: Show, files: List[Text]) -> Result[Args, Text]
+  example parse_args(["-w", "a", "-l", "-w", "b"], no_flags, []) == Ok(Args { show: Show { lines: true, words: true, bytes: false }, files: ["a", "b"] })
+  example parse_args(["a"], no_flags, []) == Ok(Args { show: all_flags, files: ["a"] })
+  example parse_args(["a", "-x", "-q"], no_flags, []) == Err("-x")
+  example parse_args(["-"], no_flags, []) == Err("-")
+= match args
+    case [] then Ok(Args { show: if chosen == no_flags then all_flags else chosen, files: files })
+    case [arg, ..rest] then
+      match arg
+        case "-l" then parse_args(rest, chosen with { lines: true }, files)
+        case "-w" then parse_args(rest, chosen with { words: true }, files)
+        case "-c" then parse_args(rest, chosen with { bytes: true }, files)
+        case _ then if text.starts_with(arg, "-") then Err(arg) else parse_args(rest, chosen, files ++ [arg])
+      end
+  end
+
+-- The chosen counts, always in the order lines, words, bytes.
+fn shown(show: Show, c: Counts) -> List[Int]
+  ensures list.length(result) >= 0 and list.length(result) <= 3
+  example shown(all_flags, Counts { lines: 1, words: 2, bytes: 3 }) == [1, 2, 3]
+  example shown(Show { lines: false, words: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 3 }) == [2, 3]
+= (if show.lines then [c.lines] else []) ++ (if show.words then [c.words] else []) ++ (if show.bytes then [c.bytes] else [])
+
+fn digits(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digits(0) == 1
+  example digits(9) == 1
+  example digits(10) == 2
+  example digits(12345) == 5
+= text.byte_length("{n}")
+
+fn column_width(show: Show, file_count: Int, total_bytes: Int) -> Int
+  requires total_bytes >= 0
+  ensures result >= 1
+  example column_width(Show { lines: true, words: false, bytes: false }, 1, 12345) == 1
+  example column_width(Show { lines: true, words: false, bytes: false }, 2, 12345) == 5
+  example column_width(all_flags, 1, 12345) == 5
+  example column_width(all_flags, 3, 0) == 1
+= if list.length(shown(show, no_counts)) == 1 and file_count == 1 then 1 else digits(total_bytes)
+
+fn format_line(show: Show, c: Counts, width: Int, name: Text) -> Text
+  requires width >= 1
+  example format_line(all_flags, Counts { lines: 2, words: 3, bytes: 14 }, 3, "f.txt") == "  2   3  14 f.txt"
+  example format_line(Show { lines: false, words: false, bytes: true }, Counts { lines: 2, words: 3, bytes: 14 }, 1, "f") == "14 f"
+= do
+    let cells = list.map(shown(show, c), fn (n: Int) -> Text = text.pad_left("{n}", width, " "))
+    "{text.join(cells, " ")} {name}"
+  end
+
+fn total(outcomes: List[Outcome]) -> Counts
+  example total([Counted("a", Counts { lines: 1, words: 2, bytes: 3 }), Missing("b"), Counted("c", Counts { lines: 4, words: 5, bytes: 6 })]) == Counts { lines: 5, words: 7, bytes: 9 }
+= for o in outcomes fold sums = no_counts do
+    match o
+      case Counted(_, c) then add(sums, c)
+      case Missing(_) then sums
+    end
+  end
+
+fn is_missing(o: Outcome) -> Bool
+= o is Missing
+
+fn read_file(path: Text) -> Outcome
+  uses fs
+= match fs.read_text(path)
+    case Ok(contents) then Counted(path, count_text(contents))
+    case Err(_) then Missing(path)
+  end
+
+fn report(parsed: Args) -> Int
+  uses console, fs
+= do
+    let outcomes = for path in parsed.files fold done = [] do
+      done ++ [read_file(path)]
+    end
+    let sums = total(outcomes)
+    let width = column_width(parsed.show, list.length(parsed.files), sums.bytes)
+    for o in outcomes do
+      match o
+        case Counted(name, c) then console.write_line(format_line(parsed.show, c, width, name))
+        case Missing(name) then console.error_line("wc: {name}: No such file or directory")
+      end
+    end
+    if list.length(parsed.files) > 1 then console.write_line(format_line(parsed.show, sums, width, "total")) else ()
+    if list.any(outcomes, is_missing) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args(), no_flags, [])
+    case Err(arg) then do
+        console.error_line("wc: unknown option '{arg}'")
+        2
+      end
+    case Ok(parsed) then report(parsed)
+  end
+
+test "lines and bytes add up over concatenation" forall (a: Text, b: Text)
+= do
+    let joined = count_text(a ++ b)
+    joined.lines == count_text(a).lines + count_text(b).lines and joined.bytes == count_text(a).bytes + count_text(b).bytes
+  end
+
+test "a space between two texts adds their words" forall (a: Text, b: Text)
+= count_text(a ++ " " ++ b).words == count_text(a).words + count_text(b).words
+
+test "every count fits in the width" forall (n: Int, m: Int)
+  requires n >= 0 and n <= 100000 and m >= n and m <= 1000000
+= text.byte_length(text.pad_left("{n}", digits(m), " ")) == digits(m)

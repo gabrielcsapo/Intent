@@ -1,0 +1,161 @@
+module wc
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+-- Lines are "\n" bytes, words are maximal runs of non-whitespace, bytes are
+-- the file size. Counts are right-aligned to one shared width.
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- Which counts to print; they always come out in the order lines, words, bytes.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Args = { show: Show, files: List[Text] }
+
+-- What came of one FILE argument.
+type Report = Counted(name: Text, counts: Counts) | Unreadable(name: Text)
+
+const flags: List[Text] = ["-l", "-w", "-c"]
+
+const show_all: Show = Show { lines: true, words: true, bytes: true }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+fn is_option(arg: Text) -> Bool
+= text.starts_with(arg, "-")
+
+-- The first unknown option wins; flags may appear anywhere and any number of times.
+fn parse_args(args: List[Text]) -> Result[Args, Text]
+  ensures match result
+      case Ok(a) then list.all(a.files, fn (f: Text) -> Bool = not is_option(f))
+      case Err(bad) then is_option(bad) and not list.contains(flags, bad)
+    end
+  example parse_args(["a.txt"]) == Ok(Args { show: show_all, files: ["a.txt"] })
+  example parse_args(["-w", "a", "-l", "b", "-w"]) == Ok(Args { show: Show { lines: true, words: true, bytes: false }, files: ["a", "b"] })
+  example parse_args(["a", "-x", "-q"]) == Err("-x")
+  example parse_args(["-"]) == Err("-")
+= match list.find(args, fn (a: Text) -> Bool = is_option(a) and not list.contains(flags, a))
+    case Some(bad) then Err(bad)
+    case None then do
+        let chosen = list.filter(args, is_option)
+        let show = if chosen == []
+          then show_all
+          else Show { lines: list.contains(chosen, "-l"), words: list.contains(chosen, "-w"), bytes: list.contains(chosen, "-c") }
+        Ok(Args { show: show, files: list.filter(args, fn (a: Text) -> Bool = not is_option(a)) })
+      end
+  end
+
+fn count(t: Text) -> Counts
+  ensures result.bytes == text.byte_length(t)
+  ensures result.lines <= result.bytes and result.words <= result.bytes
+  example count("") == zero
+  example count("one two\nthree\n") == Counts { lines: 2, words: 3, bytes: 14 }
+  example count(" \t\r\v\f\n") == Counts { lines: 1, words: 0, bytes: 6 }
+  example count("no newline") == Counts { lines: 0, words: 2, bytes: 10 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn counts_of(reports: List[Report]) -> List[Counts]
+= list.concat(list.map(reports, fn (r: Report) -> List[Counts] = match r
+      case Counted(_, c) then [c]
+      case Unreadable(_) then []
+    end))
+
+fn total(reports: List[Report]) -> Counts
+= for c in counts_of(reports) fold sum = zero do add(sum, c) end
+
+fn digits(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digits(0) == 1
+  example digits(9) == 1
+  example digits(10) == 2
+  example digits(12345) == 5
+= text.byte_length(int.to_text(n))
+
+fn shown(show: Show) -> Int
+= list.count([show.lines, show.words, show.bytes], fn (b: Bool) -> Bool = b)
+
+-- W is 1 for one count of one file, otherwise the digits of the total byte size.
+fn width(show: Show, files: Int, total_bytes: Int) -> Int
+  requires files >= 0 and total_bytes >= 0
+  ensures result >= 1
+  example width(Show { lines: true, words: false, bytes: false }, 1, 12345) == 1
+  example width(show_all, 1, 12345) == 5
+  example width(Show { lines: false, words: true, bytes: false }, 2, 0) == 1
+= if shown(show) == 1 and files == 1 then 1 else digits(total_bytes)
+
+fn format_line(show: Show, c: Counts, w: Int, name: Text) -> Text
+  requires w >= 1
+  example format_line(show_all, Counts { lines: 2, words: 3, bytes: 14 }, 2, "a.txt") == " 2  3 14 a.txt"
+  example format_line(Show { lines: false, words: true, bytes: true }, Counts { lines: 2, words: 3, bytes: 14 }, 1, "a") == "3 14 a"
+  example format_line(Show { lines: true, words: false, bytes: false }, zero, 3, "total") == "  0 total"
+= do
+    let chosen = list.concat([
+        if show.lines then [c.lines] else [],
+        if show.words then [c.words] else [],
+        if show.bytes then [c.bytes] else [],
+      ])
+    let cells = list.map(chosen, fn (n: Int) -> Text = text.pad_left(int.to_text(n), w, " "))
+    text.join(cells ++ [name], " ")
+  end
+
+fn read_report(name: Text) -> Report
+  uses fs
+= match fs.read_text(name)
+    case Ok(contents) then Counted(name, count(contents))
+    case Err(_) then Unreadable(name)
+  end
+
+fn print_report(show: Show, w: Int, r: Report) -> Unit
+  uses console
+= match r
+    case Counted(name, c) then console.write_line(format_line(show, c, w, name))
+    case Unreadable(name) then console.error_line("wc: {name}: No such file or directory")
+  end
+
+fn run(a: Args) -> Int
+  uses console, fs
+= do
+    let reports = for f in a.files fold acc = [] do acc ++ [read_report(f)] end
+    let sum = total(reports)
+    let w = width(a.show, list.length(a.files), sum.bytes)
+    for r in reports do print_report(a.show, w, r) end
+    if list.length(a.files) > 1 then console.write_line(format_line(a.show, sum, w, "total")) else ()
+    if list.any(reports, fn (r: Report) -> Bool = r is Unreadable) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args())
+    case Err(bad) then do
+        console.error_line("wc: unknown option '{bad}'")
+        2
+      end
+    case Ok(a) then run(a)
+  end
+
+test "lines are the newline bytes" forall (t: Text)
+= count(t).lines == list.length(text.split(t, "\n")) - 1
+
+test "counting is additive over concatenation of lines" forall (a: Text, b: Text)
+= do
+    let joined = count(a ++ "\n" ++ b)
+    joined.lines == count(a).lines + count(b).lines + 1
+      and joined.words == count(a).words + count(b).words
+      and joined.bytes == count(a).bytes + count(b).bytes + 1
+  end
+
+test "every shown count is padded to the width" forall (l: Int, w: Int)
+  requires l >= 0 and l <= 100000 and w >= 1 and w <= 8
+= do
+    let line = format_line(Show { lines: true, words: false, bytes: false }, zero with { lines: l }, w, "f")
+    text.byte_length(line) == int.max(w, digits(l)) + 2
+  end
+
+test "flags never become files" forall (args: List[Text])
+= match parse_args(args)
+    case Ok(a) then list.length(a.files) == list.count(args, fn (x: Text) -> Bool = not is_option(x))
+    case Err(bad) then list.contains(args, bad)
+  end

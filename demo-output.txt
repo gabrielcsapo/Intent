@@ -1,0 +1,280 @@
+Intent prototype: a guided tour of the core ideas.
+
+=== 1. The program is a graph, not text ===
+
+examples/fib.intent:
+
+-- Naive Fibonacci, written the slow way on purpose.
+-- The graph shares repeated work, so it runs in linear time anyway.
+fn fib(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 0
+= if n < 2 then n else fib(n - 1) + fib(n - 2)
+
+Lowering asked for 21 nodes. The store holds 15 unique nodes, because equal
+subexpressions are the same node (hash-consing). The full graph of `fib`:
+
+  #59da30ae  param 0  (shown as `n`)   <- shared by 5 parents
+  #4193fd1b  0   <- shared by 2 parents
+  #0bd2f773  >=  #59da30ae #4193fd1b
+  #86df0f1d  result
+  #83fe0ee5  >=  #86df0f1d #4193fd1b
+  #fa9aa75a  2   <- shared by 2 parents
+  #a035be3d  <  #59da30ae #fa9aa75a
+  #ae02e7d3  1
+  #e14effb7  -  #59da30ae #ae02e7d3
+  #5018b7d9  call fib (edge back to the fn node)  args #e14effb7
+  #8a99a1ac  -  #59da30ae #fa9aa75a
+  #a06de34b  call fib (edge back to the fn node)  args #8a99a1ac
+  #85e37951  +  #5018b7d9 #a06de34b
+  #76735713  if  #a035be3d #59da30ae #85e37951
+  #9c145ea2  fn fib  requires #0bd2f773  ensures #83fe0ee5  body #76735713
+
+(`intent graph examples/fib.intent fib --dot | dot -Tsvg` draws it.)
+
+Names and layout are labels, not part of the hash:
+  fib(n)        #9c145ea2
+  fibonacci(k)  #9c145ea2   same node
+
+=== 2. Ambiguity: one meaning, one form ===
+
+Equivalent spellings become the same node, so two models writing the same
+logic get the same hash. `fmt` still gives back the operand order you wrote:
+the hash ignores it, so it never has to move your code around.
+
+  x > 0                            0 < x                            same node
+  x > 0                            not (x <= 0)                     same node
+  x < y                            y > x                            same node
+  x + 1                            1 + x                            same node
+  x * y                            y * x                            same node
+  x + 3                            x - -3                           same node
+  x                                -(-x)                            same node
+  x                                x * 1                            same node
+  y != 0 and floor_div(x, y) > 1   floor_div(x, y) > 1 and y != 0   different: the left side of `and` guards the right, so order is kept
+  fib written as fib(n - 2) + fib(n - 1)                            same node as section 1
+
+Forms that can be read two ways are rejected, with the fix:
+
+  fn f(a: Bool, b: Bool, c: Bool) -> Bool = a and b or c
+    rejected: line 1:43: `and` mixed with `or` without parentheses can be read two ways; write `(a and b) or c` or `a and (b or c)`
+
+  fn half(x: Int) -> Int = x / 2
+    rejected: line 1:28: `/` can be read two ways for negative numbers (-7 / 2 is -4 in Python and -3 in C); write `floor_div(a, b)` or `trunc_div(a, b)`
+
+  fn in_range(x: Int) -> Bool = 0 < x < 10
+    rejected: line 1:37: chained comparisons can be read two ways; write `a < b and b < c`
+
+  fn is_set(flags: Int) -> Bool = if flags then true else false
+    rejected: in fn `is_set`: `if` needs a Bool condition, found Int (there are no implicit conversions; write `flags != 0`)
+
+Floor and truncating division are both available, by name:
+  floor_div(-7, 2) = -4,  trunc_div(-7, 2) = -3
+
+Intent that isn't written down is flagged:
+
+  warn: fn `average` has no `ensures`: nothing states what it promises, so nothing can check it
+
+`fmt` fixes layout, spacing, parentheses and spelling, and keeps your order.
+Input, as someone might type it:
+
+fn   clamp(x:Int,lo:Int,hi:Int)->Int requires hi>=lo ensures lo<=result and result<=hi
+= if x<lo then lo else (if (hi<x) then hi else (x*1))
+
+Printed back from the graph:
+
+fn clamp(x: Int, lo: Int, hi: Int) -> Int
+  requires hi >= lo
+  ensures lo <= result and result <= hi
+= if x < lo then lo else if hi < x then hi else x
+
+=== 3. Shared work: naive fib runs in linear time ===
+
+fib(30) = 832040   31 body evaluations (59 calls, 28 answered from cache)   35.0 us
+fib(30) = 832040   2692537 body evaluations with sharing turned off   341.69 ms
+Sharing is safe because `fib` declares no effects: same hash + same input = same answer.
+
+fib(92) = 7540113804746346429   only 62 new evaluations: fib(0..30) were already in the cache
+fib(93) does not fit in a 64-bit Int, and nothing wraps silently:
+
+  runtime error in `fib`: overflow: 7540113804746346429 + 4660046610375530309 does not fit in Int
+    input:   n = 93
+    hint:    add a `requires` clause that rules this input out, or handle it in the body
+
+=== 4. Contracts, with concrete counterexamples ===
+
+examples/bugs.intent has three bugs. `intent check` finds an input for each:
+
+  FAIL  abs            counterexample: abs(-1)
+          ensures failed: `abs` broke its own promise
+            clause:  result >= 0
+            input:   x = -1
+            result:  -1
+            so:      -1 >= 0  is false
+            blame:   the body of `abs`
+  FAIL  average        counterexample: average(0, 0)
+          runtime error in `average`: division by zero: trunc_div(0, 0)
+            input:   total = 0, count = 0
+            hint:    add a `requires` clause that rules this input out, or handle it in the body
+  FAIL  clamp_percent  counterexample: clamp_percent(-1)
+          ensures failed: `clamp_percent` broke its own promise
+            clause:  result >= 0 and result <= 100
+            input:   x = -1
+            result:  -1
+            so:      -1 >= 0 and -1 <= 100  is false
+            blame:   the body of `clamp_percent`
+
+  ok    fib            held for all 13 inputs tried (bounded check, not a proof)
+
+At runtime, calling fib(-1):
+
+  requires failed: `fib` was called with an input it does not accept
+    clause:  n >= 0
+    input:   n = -1
+    so:      -1 >= 0  is false
+    blame:   the top-level call, which passed this input
+
+(The SMT prover replaces the bounded checker at the same spot, turning evidence into proof.)
+
+=== 5. Effects are part of the signature ===
+
+A function that prints without saying so:
+
+  fn double(x: Int) -> Int
+  = print(x + x)
+
+  rejected: in fn `double`: calls `print`, which uses console, but the signature doesn't say so. Add `uses console`.
+
+examples/effects.intent declares the effect:
+
+  fn double(x: Int) -> Int
+    ensures result == x * 2
+  = x + x
+  
+  fn report(x: Int) -> Int
+    uses console
+    ensures result == double(x)
+  = print(double(x))
+
+Calling report(21) twice:
+    [console] 42
+    [console] 42
+It prints both times (effectful calls are never cached); the pure `double` under it
+ran once. 3 of 6 calls came from cache.
+
+=== 6. Edit and replay ===
+
+examples/shop.intent:
+
+  fn unit_price(qty: Int) -> Int
+    requires qty >= 0
+    ensures result > 0
+  = if qty >= 100 then 9 else 12
+  
+  fn subtotal(qty: Int) -> Int
+    requires qty >= 0
+    ensures result >= 0
+  = qty * unit_price(qty)
+  
+  fn shipping(qty: Int) -> Int
+    requires qty >= 0
+    ensures result >= 0
+  = if qty > 10 then 0 else 5
+  
+  fn total(qty: Int) -> Int
+    requires qty >= 0
+    ensures result >= subtotal(qty)
+  = subtotal(qty) + shipping(qty)
+
+First run:
+  total(3) = 41,  total(12) = 144,  total(150) = 1350
+  computed: unit_price x3, subtotal x3, shipping x3, total x3
+
+Edit `shipping` (free over 20 items, otherwise 7):
+
+  fn shipping(qty: Int) -> Int
+    requires qty >= 0
+    ensures result >= 0
+  = if qty > 20 then 0 else 7
+
+  shipping    #c58a7907 -> #0d58df50   changed
+  total       #ca8ee018 -> #a9815a02   changed
+  unit_price  #994edc8a                unchanged
+  subtotal    #7e36c467                unchanged
+  (8 new nodes; `total` changed only because it points at `shipping`)
+
+Replay with the same cache:
+  total(3) = 43,  total(12) = 151,  total(150) = 1350
+  recomputed: shipping x3, total x3
+  from cache: subtotal x6
+  `unit_price` never ran: the cached `subtotal` answers stood in for it.
+
+The replay trace, in the order calls finished. Every input and output is kept:
+
+    step 1     shipping(3) = 7
+    step 2     subtotal(3) = 36   (from cache)
+    step 3   subtotal(3) = 36   (contract check, from cache)
+    step 4   total(3) = 43
+    step 5     shipping(12) = 7
+    step 6     subtotal(12) = 144   (from cache)
+    step 7   subtotal(12) = 144   (contract check, from cache)
+    step 8   total(12) = 151
+    step 9     shipping(150) = 0
+    step 10    subtotal(150) = 1350   (from cache)
+    step 11  subtotal(150) = 1350   (contract check, from cache)
+    step 12  total(150) = 1350
+
+A bad edit is checked before it replaces anything:
+
+  fn shipping(qty: Int) -> Int
+    requires qty >= 0
+    ensures result >= 0
+  = 5 - qty
+
+  FAIL  shipping       counterexample: shipping(6)
+          ensures failed: `shipping` broke its own promise
+            clause:  result >= 0
+            input:   qty = 6
+            result:  -1
+            so:      -1 >= 0  is false
+            blame:   the body of `shipping`
+
+  Edit rejected. The running program keeps `shipping` at #0d58df50.
+
+=== 7. Native code through LLVM ===
+
+`intent build examples/fib.intent fib` writes LLVM IR as text (104 lines for fib) and
+hands it to clang. No LLVM library is linked. The contract becomes a branch:
+
+  %t4 = load i64, ptr @intent_evals
+  %t5 = add i64 %t4, 1
+  store i64 %t5, ptr @intent_evals
+  %t6 = icmp sge i64 %a0, 0
+  br i1 %t6, label %requires_ok4, label %requires_failed3
+requires_failed3:
+  call void @intent_fail(ptr @s1, ptr @s0, ptr %argv, i32 1, i32 0, i64 0, i64 0, i64 0)
+  unreachable
+requires_ok4:
+
+Running the native binary:
+
+  $ fib 30        # shared work kept
+    832040
+      31 body evaluations, 44.2 us (native)
+  $ fib_naive 30        # sharing off
+    832040
+      2692537 body evaluations, 7514.6 us (native)
+  $ fib 92
+    7540113804746346429
+      93 body evaluations, 42.3 us (native)
+  $ fib 93
+    runtime error in `fib`: overflow: 7540113804746346429 + 4660046610375530309 does not fit in Int
+      input:   n = 93
+  $ fib -1
+    requires failed: `fib` was called with an input it does not accept
+      clause:  n >= 0
+      input:   n = -1
+
+The same checks hold in native code: overflow is caught, contracts are enforced,
+and the cache uses the same content hash as the interpreter.
+
+Done. See README.md for what each part shows and what comes next.

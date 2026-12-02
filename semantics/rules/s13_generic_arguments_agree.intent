@@ -1,0 +1,15 @@
+-- rule: S13 every expression has one type before the program runs
+-- d maps Int keys, so looking up a Text key could only ever find nothing; before S13 it
+-- printed "none".
+-- expect check-error: this is Text, but 'dict.get' takes Int for 'key'
+module s13_generic_arguments_agree
+use console
+use dict
+
+fn main() -> Unit
+  uses console
+= do
+    let d = dict.put(dict.empty(), 1, "a")
+    let v = dict.get(d, "k")
+    console.write_line(if v is None then "none" else "some")
+  end

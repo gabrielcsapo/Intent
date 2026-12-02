@@ -1,0 +1,18 @@
+-- rule: S17 a program that would hold more than 2 GB of values at once fails, the same way every run
+-- The cap counts the bytes of values a task holds, which is the same in every build and on
+-- every machine, so the failure comes at the same step each time. text.repeat doubles its
+-- text, and the step that would make 1.5 GB from its 750 MB half would hold 2.1 GB at once.
+-- expect stdout: start
+-- expect exit: 1
+-- expect stderr-has: out of memory in 'text.repeat'
+-- expect stderr-has: a program may hold 2048 MB (rule S17)
+module s17_heap_cap
+use console
+use text
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("start")
+    console.write_line("{text.byte_length(text.repeat("ab", 1500000000))}")
+  end

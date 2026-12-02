@@ -1,0 +1,16 @@
+module loop
+use console
+use int
+
+fn collatz(n: Int, steps: Int) -> Int
+= if n == 1 then steps else if int.floor_mod(n, 2) == 0 then collatz(int.floor_div(n, 2), steps + 1) else collatz(3 * n + 1, steps + 1)
+
+fn main() -> Int
+  uses console
+= do
+    let total = for i in 1 ..< 300000 fold acc = 0 do
+        acc + collatz(i, 0)
+      end
+    console.write_line("{total}")
+    0
+  end

@@ -1,0 +1,19 @@
+-- rule: S12 contracts are part of the meaning
+-- A call from another function breaks the requires, and run and test both stop there.
+-- expect stderr-has: requires 'half' broken: requires int.floor_mod(n, 2) == 0
+-- expect test-exit: 1
+-- expect test-output-has: requires 'half' broken
+module s12_contract_checked_in_every_command
+use console
+use int
+
+fn half(n: Int) -> Int
+  requires int.floor_mod(n, 2) == 0
+= int.floor_div(n, 2)
+
+test "half of three"
+= half(3) == 1
+
+fn main() -> Unit
+  uses console
+= console.write_line("{half(3)}")

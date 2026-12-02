@@ -1,0 +1,11 @@
+-- rule: S9 no silent overflow
+-- A range longer than an Int can count is an error, not a crash.
+-- expect stderr-has: this range has more items than an Int can count
+-- expect exit: 1
+module s9_range_length_checked
+use console
+use list
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.length(-9000000000000000000 ..< 9000000000000000000)}")

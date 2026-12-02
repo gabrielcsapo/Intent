@@ -1,0 +1,17 @@
+module g08_try_wrong_err
+use console
+fn p(x: Int) -> Result[Int, Int]
+= if x > 0 then Ok(x) else Err(x)
+
+fn q(x: Int) -> Result[Int, Text]
+= do
+    let v = try p(x)
+    Ok(v)
+  end
+
+fn main() -> Unit
+  uses console
+= match q(0)
+    case Ok(_) then console.write_line("ok")
+    case Err(e) then console.write_line(e)
+  end

@@ -1,0 +1,14 @@
+module g03_fn_field
+use console
+type Op = { name: Text, run: fn (Int) -> Int }
+
+fn apply(o: Op, x: Int) -> Int
+= o.run(x)
+
+fn inc() -> Op
+  uses console
+= Op { name: "inc", run: fn (x: Int) -> Int = x + 1 }
+
+fn main() -> Unit
+  uses console
+= console.write_line("{apply(inc(), 1)}")

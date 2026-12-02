@@ -1,0 +1,17 @@
+-- rule: S14 every match catches every value, nested cases included
+-- Cases for [], [x] and [x, y, z, ..rest] leave every two-item list unmatched. Before S14
+-- check passed this and a run failed with "no case matches [1, 2]"; now check names the gap.
+-- expect check-error: this match over a list doesn't handle: [_, _]
+module s14_list_gap_rejected
+use console
+
+fn f(xs: List[Int]) -> Int
+= match xs
+    case [] then 0
+    case [x] then x
+    case [x, y, z, ..rest] then x + y + z
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f([1, 2])}")

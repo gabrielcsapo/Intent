@@ -1,0 +1,19 @@
+-- rule: S18 a compiled body fails where the evaluator does
+-- Arithmetic is compiled to machine instructions that check for overflow; the failure names
+-- the same expression and comes after the same output in every build.
+-- expect stdout: 6561
+-- expect stderr-has: integer overflow in x * x
+-- expect exit: 1
+module s18_overflow_named
+use console
+
+fn grow(x: Int, steps: Int) -> Int
+  decreases steps
+= if steps == 0 then x else grow(x * x, steps - 1)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{grow(3, 3)}")
+    console.write_line("{grow(3, 10)}")
+  end

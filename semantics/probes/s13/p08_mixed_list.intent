@@ -1,0 +1,6 @@
+module p08_mixed_list
+use console
+
+fn main() -> Unit
+  uses console
+= console.write_line("{[1, "a"]}")

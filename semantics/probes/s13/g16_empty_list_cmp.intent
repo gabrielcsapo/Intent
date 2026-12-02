@@ -1,0 +1,5 @@
+module g16_empty_list_cmp
+use console
+fn main() -> Unit
+  uses console
+= console.write_line(if [] == [1] then "y" else "n")

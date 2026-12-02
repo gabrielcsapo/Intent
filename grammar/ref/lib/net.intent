@@ -1,0 +1,31 @@
+module net
+effect
+
+-- TCP on 127.0.0.1. A Listener waits for connections on a port; a Conn is one
+-- connection. Neither has constructors: listen and accept make them, and other
+-- modules write net.Listener and net.Conn.
+type Listener
+
+type Conn
+
+extern fn listen(port: Int) -> Result[Listener, Text]
+  uses net
+= "intent_net_listen"
+
+extern fn accept(listener: Listener) -> Result[Conn, Text]
+  uses net
+= "intent_net_accept"
+
+-- Up to max bytes; "" when the peer closed.
+extern fn read(conn: Conn, max: Int) -> Result[Text, Text]
+  uses net
+= "intent_net_read"
+
+-- All of it.
+extern fn write(conn: Conn, data: Text) -> Result[Unit, Text]
+  uses net
+= "intent_net_write"
+
+extern fn close(conn: Conn) -> Unit
+  uses net
+= "intent_net_close"

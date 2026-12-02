@@ -1,0 +1,12 @@
+module p18_result_err
+use console
+
+fn f(x: Int) -> Result[Int, Text]
+= if x > 0 then Ok(x) else Err(3)
+
+fn main() -> Unit
+  uses console
+= match f(0)
+    case Ok(v) then console.write_line("{v}")
+    case Err(e) then console.write_line(e)
+  end

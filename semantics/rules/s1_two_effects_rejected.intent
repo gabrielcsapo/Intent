@@ -1,0 +1,16 @@
+-- rule: S1 one effect per expression
+-- Two effects in one expression have no visible order, so the checker refuses the program.
+-- expect check-error: both have effects inside one expression
+module s1_two_effects_rejected
+use console
+
+fn tick(label: Text, n: Int) -> Int
+  uses console
+= do
+    console.write_line(label)
+    n
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("sum {tick("a", 1) + tick("b", 2)}")

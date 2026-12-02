@@ -1,0 +1,8 @@
+module p03_builtin_arg
+use console
+
+use text
+
+fn main() -> Unit
+  uses console
+= console.write_line("{text.byte_length(5)}")

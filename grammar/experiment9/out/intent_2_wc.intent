@@ -1,0 +1,148 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+
+-- Which counts to show. With no flags, all three.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Options = { show: Show, files: List[Text] }
+
+-- One file's outcome: its counts, or None when it couldn't be read.
+type Report = { name: Text, counts: Option[Counts] }
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const every_count: Show = Show { lines: true, words: true, bytes: true }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+-- Flags anywhere, in any order, any number of times. Err carries the first unknown option.
+fn parse_args(args: List[Text], show: Show, files: List[Text]) -> Result[Options, Text]
+  example parse_args(["-w", "a", "-l", "b"], no_flags, []) == Ok(Options { show: Show { lines: true, words: true, bytes: false }, files: ["a", "b"] })
+  example parse_args(["a"], no_flags, []) == Ok(Options { show: every_count, files: ["a"] })
+  example parse_args(["a", "-x", "b"], no_flags, []) == Err("-x")
+  example parse_args(["-"], no_flags, []) == Err("-")
+= match args
+    case [] then Ok(Options { show: if show == no_flags then every_count else show, files: files })
+    case [arg, ..rest] then
+      match arg
+        case "-l" then parse_args(rest, show with { lines: true }, files)
+        case "-w" then parse_args(rest, show with { words: true }, files)
+        case "-c" then parse_args(rest, show with { bytes: true }, files)
+        case _ then if text.starts_with(arg, "-") then Err(arg) else parse_args(rest, show, files ++ [arg])
+      end
+  end
+
+fn count_text(t: Text) -> Counts
+  ensures result.lines >= 0 and result.words >= 0
+  ensures result.bytes == text.byte_length(t)
+  example count_text("one two\nthree\n") == Counts { lines: 2, words: 3, bytes: 14 }
+  example count_text("") == zero
+  example count_text(" a\tb\r\nc\vd\fe") == Counts { lines: 1, words: 5, bytes: 11 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+-- The chosen counts, always in the order lines, words, bytes.
+fn chosen(show: Show, c: Counts) -> List[Int]
+  example chosen(Show { lines: false, words: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 3 }) == [2, 3]
+= list.concat([
+    if show.lines then [c.lines] else [],
+    if show.words then [c.words] else [],
+    if show.bytes then [c.bytes] else [],
+  ])
+
+fn digit_count(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digit_count(0) == 1
+  example digit_count(1234) == 4
+= text.byte_length(int.to_text(n))
+
+-- 1 for one count of one file; otherwise the digits in the total byte size of the files read.
+fn count_width(show: Show, file_count: Int, read: List[Counts]) -> Int
+  ensures result >= 1
+  example count_width(Show { lines: true, words: false, bytes: false }, 1, [Counts { lines: 10, words: 20, bytes: 300 }]) == 1
+  example count_width(every_count, 1, [Counts { lines: 10, words: 20, bytes: 300 }]) == 3
+  example count_width(every_count, 2, []) == 1
+= if list.length(chosen(show, zero)) == 1 and file_count == 1
+  then 1
+  else digit_count(list.sum(list.map(read, fn (c: Counts) -> Int = c.bytes)))
+
+fn format_line(show: Show, c: Counts, column_width: Int, name: Text) -> Text
+  example format_line(every_count, Counts { lines: 2, words: 3, bytes: 14 }, 3, "a.txt") == "  2   3  14 a.txt"
+  example format_line(Show { lines: true, words: false, bytes: false }, Counts { lines: 2, words: 3, bytes: 14 }, 1, "a") == "2 a"
+= text.join(list.map(chosen(show, c), fn (n: Int) -> Text = text.pad_left(int.to_text(n), column_width, " ")) ++ [name], " ")
+
+fn read_counts(reports: List[Report]) -> List[Counts]
+= for r in reports fold read = [] do
+    match r.counts
+      case Some(c) then read ++ [c]
+      case None then read
+    end
+  end
+
+fn total(read: List[Counts]) -> Counts
+  example total([Counts { lines: 1, words: 2, bytes: 3 }, Counts { lines: 4, words: 5, bytes: 6 }]) == Counts { lines: 5, words: 7, bytes: 9 }
+= for c in read fold sum_so_far = zero do
+    add(sum_so_far, c)
+  end
+
+fn count_file(name: Text) -> Option[Counts]
+  uses fs
+= match fs.read_text(name)
+    case Ok(contents) then Some(count_text(contents))
+    case Err(_) then None
+  end
+
+fn run(opts: Options) -> Int
+  uses console, fs
+= do
+    let reports = for name in opts.files fold done = [] do
+      done ++ [Report { name: name, counts: count_file(name) }]
+    end
+    let read = read_counts(reports)
+    let column_width = count_width(opts.show, list.length(opts.files), read)
+    for r in reports do
+      match r.counts
+        case Some(c) then console.write_line(format_line(opts.show, c, column_width, r.name))
+        case None then console.error_line("wc: {r.name}: No such file or directory")
+      end
+    end
+    if list.length(opts.files) > 1
+    then console.write_line(format_line(opts.show, total(read), column_width, "total"))
+    else ()
+    if list.length(read) < list.length(reports) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args(), no_flags, [])
+    case Ok(opts) then run(opts)
+    case Err(arg) then do
+        console.error_line("wc: unknown option '{arg}'")
+        2
+      end
+  end
+
+test "counts add up over a split" forall (a: Text, b: Text)
+= add(count_text(a), count_text(b)).bytes == count_text(a ++ b).bytes
+    and add(count_text(a), count_text(b)).lines == count_text(a ++ b).lines
+
+test "words never outnumber bytes" forall (t: Text)
+= count_text(t).words <= count_text(t).bytes
+
+test "every count is shown when no flag is given" forall (files: List[Text])
+= match parse_args(list.filter(files, fn (f: Text) -> Bool = not text.starts_with(f, "-")), no_flags, [])
+    case Ok(opts) then opts.show == every_count
+    case Err(_) then false
+  end

@@ -1,0 +1,14 @@
+-- rule: S13 every expression has one type before the program runs
+-- An example is checked like any other expression, so one that passes Text to an Int
+-- parameter is rejected; before S13 'run' never looked at it.
+-- expect check-error: this is Text, but 'inc' takes Int for 'x'
+module s13_examples_are_typed
+use console
+
+fn inc(x: Int) -> Int
+  example inc("a") == 2
+= x + 1
+
+fn main() -> Unit
+  uses console
+= console.write_line("{inc(1)}")

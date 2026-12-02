@@ -1,0 +1,9 @@
+module p02_ret_text_for_bool
+use console
+
+fn f(x: Int) -> Bool
+= "yes"
+
+fn main() -> Unit
+  uses console
+= console.write_line(if f(1) then "a" else "b")

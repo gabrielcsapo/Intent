@@ -1,0 +1,9 @@
+-- rule: S13 every expression has one type before the program runs
+-- '==' between an Int and a Text was always false, so the program quietly printed "ne".
+-- expect check-error: '==' compares two values of one type, but these are Int and Text
+module s13_equal_needs_one_type
+use console
+
+fn main() -> Unit
+  uses console
+= console.write_line(if 1 == "1" then "eq" else "ne")

@@ -1,0 +1,20 @@
+module p10a
+use console
+
+type Pair = { left: Int, right: Int }
+
+fn tick(label: Text, n: Int) -> Int
+  uses console
+= do
+    console.write_line(label)
+    n
+  end
+
+fn main() -> Unit
+  uses console
+= do
+    let p = Pair { left: 0, right: 0 }
+    let q = p with { left: tick("left", 1), right: tick("right", 2) }
+    let r = Pair { right: tick("R", 2), left: tick("L", 1) }
+    console.write_line("{q.left} {q.right} {r.left}")
+  end

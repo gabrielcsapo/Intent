@@ -1,0 +1,19 @@
+module deep
+use int
+use list
+
+fn ratio(a: Int, b: Int) -> Int
+= int.floor_div(a, b)
+
+fn score(xs: List[Int]) -> Int
+= ratio(list.sum(xs), list.length(xs))
+
+fn report(groups: List[List[Int]]) -> List[Int]
+= list.map(groups, score)
+
+fn main() -> Int
+  uses console
+= do
+    let r = report([[1, 2], [3], []])
+    list.length(r)
+  end

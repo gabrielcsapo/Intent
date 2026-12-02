@@ -1,0 +1,33 @@
+-- rule: S17 a task's share of the cap is free again once it has finished
+-- Each task holds 1.2 GB, which two tasks can't hold at once. b starts after a has been
+-- joined, so a counts for nothing by then and b holds its 1.2 GB too.
+-- expect stdout: a holds 1200000000
+-- expect stdout: b holds 1200000000
+-- expect stdout: joined 2400
+module s17_finished_task_frees_its_share
+use console
+use list
+use task
+use text
+
+fn pieces(n: Int) -> List[Text]
+= list.map(0 ..< n, fn (i: Int) -> Text = text.repeat("x", 1000000))
+
+fn hold(name: Text) -> Int
+  uses console
+= do
+    let big = pieces(1200)
+    let n = list.sum(list.map(big, text.byte_length))
+    console.write_line("{name} holds {n}")
+    list.length(big)
+  end
+
+fn main() -> Unit
+  uses console, task
+= do
+    let a = task.spawn(fn () -> Int uses console = hold("a"))
+    let x = task.join(a)
+    let b = task.spawn(fn () -> Int uses console = hold("b"))
+    let y = task.join(b)
+    console.write_line("joined {x + y}")
+  end

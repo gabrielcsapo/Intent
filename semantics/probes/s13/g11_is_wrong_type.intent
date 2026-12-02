@@ -1,0 +1,5 @@
+module g11_is_wrong_type
+use console
+fn main() -> Unit
+  uses console
+= console.write_line(if 3 is Some then "y" else "n")

@@ -1,0 +1,16 @@
+module strbuild
+use console
+use list
+use text
+
+fn main() -> Int
+  uses console
+= do
+    let lines = list.map(0 ..< 200000, fn (i: Int) -> Text = "line {i} of the report")
+    let body = text.join(lines, "\n")
+    let joined = for l in lines fold acc = "" do
+        acc ++ l
+      end
+    console.write_line("{text.byte_length(body)} {text.byte_length(joined)}")
+    0
+  end

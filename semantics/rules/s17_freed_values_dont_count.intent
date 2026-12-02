@@ -1,0 +1,16 @@
+-- rule: S17 a value no longer used is freed, so only what is held at once counts
+-- Each step makes 2 MB of text and drops it. The loop makes 4 GB in all, twice what a task
+-- may hold, but holds about 2 MB at any moment, so it finishes.
+-- expect stdout: 4000000000
+module s17_freed_values_dont_count
+use console
+use text
+
+fn main() -> Unit
+  uses console
+= do
+    let total = for i in 0 ..< 2000 fold made = 0 do
+        made + text.byte_length(text.repeat("ab", 1000000))
+      end
+    console.write_line("{total}")
+  end

@@ -1,0 +1,157 @@
+module wc
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+-- Every file is read before anything is printed, because the column width
+-- depends on the byte sizes of all the files that could be read.
+
+-- Which counts the flags asked for. All false means no flag was given.
+type Mode = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Parsed = { mode: Mode, files: List[Text] }
+
+-- What came of one FILE argument, in argument order.
+type Report = Counted(name: Text, counts: Counts) | Unreadable(name: Text)
+
+const no_flags: Mode = Mode { lines: false, words: false, bytes: false }
+
+const every_count: Mode = Mode { lines: true, words: true, bytes: true }
+
+-- Flags may come anywhere, in any order, any number of times; any other
+-- argument that starts with "-" is an unknown option, and it is the error.
+fn parse_args(args: List[Text], acc: Parsed) -> Result[Parsed, Text]
+  example parse_args(["a", "-w", "b", "-w"], Parsed { mode: no_flags, files: [] }) == Ok(Parsed { mode: no_flags with { words: true }, files: ["a", "b"] })
+  example parse_args(["-l", "-x", "-y"], Parsed { mode: no_flags, files: [] }) == Err("-x")
+  example parse_args(["-lw"], Parsed { mode: no_flags, files: [] }) == Err("-lw")
+= match args
+    case [] then Ok(acc)
+    case [arg, ..rest] then
+      match arg
+        case "-l" then parse_args(rest, acc with { mode: acc.mode with { lines: true } })
+        case "-w" then parse_args(rest, acc with { mode: acc.mode with { words: true } })
+        case "-c" then parse_args(rest, acc with { mode: acc.mode with { bytes: true } })
+        case _ then
+          if text.starts_with(arg, "-")
+          then Err(arg)
+          else parse_args(rest, acc with { files: acc.files ++ [arg] })
+      end
+  end
+
+-- With no flags, show every count.
+fn shown(m: Mode) -> Mode
+  ensures result.lines or result.words or result.bytes
+  example shown(no_flags) == every_count
+  example shown(no_flags with { bytes: true }) == no_flags with { bytes: true }
+= if m.lines or m.words or m.bytes then m else every_count
+
+fn column_count(m: Mode) -> Int
+  ensures result >= 0 and result <= 3
+= list.count([m.lines, m.words, m.bytes], fn (b: Bool) -> Bool = b)
+
+fn count(t: Text) -> Counts
+  ensures result.bytes == text.byte_length(t)
+  example count("") == Counts { lines: 0, words: 0, bytes: 0 }
+  example count("one two\n  three\t\r\n") == Counts { lines: 2, words: 3, bytes: 18 }
+  example count("no newline") == Counts { lines: 0, words: 2, bytes: 10 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn total(cs: List[Counts]) -> Counts
+  example total([]) == Counts { lines: 0, words: 0, bytes: 0 }
+  example total([Counts { lines: 1, words: 2, bytes: 3 }, Counts { lines: 10, words: 20, bytes: 30 }]) == Counts { lines: 11, words: 22, bytes: 33 }
+= Counts {
+    lines: list.sum(list.map(cs, fn (c: Counts) -> Int = c.lines)),
+    words: list.sum(list.map(cs, fn (c: Counts) -> Int = c.words)),
+    bytes: list.sum(list.map(cs, fn (c: Counts) -> Int = c.bytes)),
+  }
+
+fn digits(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digits(0) == 1
+  example digits(9) == 1
+  example digits(10) == 2
+= text.byte_length(int.to_text(n))
+
+-- One output line: the chosen counts in the order lines, words, bytes, each
+-- right-aligned to width, then the name, separated by single spaces.
+fn format_line(m: Mode, c: Counts, width: Int, name: Text) -> Text
+  requires width >= 1
+  example format_line(every_count, Counts { lines: 1, words: 2, bytes: 30 }, 2, "f") == " 1  2 30 f"
+  example format_line(no_flags with { lines: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 30 }, 1, "f") == "1 30 f"
+= do
+    let numbers = list.concat([
+        if m.lines then [c.lines] else [],
+        if m.words then [c.words] else [],
+        if m.bytes then [c.bytes] else [],
+      ])
+    let cells = list.map(numbers, fn (n: Int) -> Text = text.pad_left(int.to_text(n), width, " "))
+    text.join(cells ++ [name], " ")
+  end
+
+-- W is 1 for one count of one file, otherwise the digits of the total byte size.
+fn column_width(m: Mode, file_count: Int, read: List[Counts]) -> Int
+  ensures result >= 1
+  example column_width(no_flags with { words: true }, 1, [Counts { lines: 0, words: 5, bytes: 123 }]) == 1
+  example column_width(every_count, 1, [Counts { lines: 0, words: 5, bytes: 123 }]) == 3
+  example column_width(no_flags with { words: true }, 2, []) == 1
+= if column_count(m) == 1 and file_count == 1 then 1 else digits(total(read).bytes)
+
+fn counts_of(r: Report) -> List[Counts]
+= match r
+    case Counted(_, c) then [c]
+    case Unreadable(_) then []
+  end
+
+fn read_file(name: Text) -> Report
+  uses fs
+= match fs.read_text(name)
+    case Ok(t) then Counted(name, count(t))
+    case Err(_) then Unreadable(name)
+  end
+
+fn print_report(m: Mode, w: Int, r: Report) -> Unit
+  uses console
+= match r
+    case Counted(name, c) then console.write_line(format_line(m, c, w, name))
+    case Unreadable(name) then console.error_line("wc: {name}: No such file or directory")
+  end
+
+fn count_files(m: Mode, files: List[Text]) -> Int
+  uses console, fs
+= do
+    let reports = for name in files fold acc = [] do acc ++ [read_file(name)] end
+    let read = list.concat(list.map(reports, counts_of))
+    let w = column_width(m, list.length(files), read)
+    for r in reports do print_report(m, w, r) end
+    if list.length(files) > 1 then console.write_line(format_line(m, total(read), w, "total")) else ()
+    if list.length(read) == list.length(files) then 0 else 1
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args(), Parsed { mode: no_flags, files: [] })
+    case Err(arg) then do
+        console.error_line("wc: unknown option '{arg}'")
+        2
+      end
+    case Ok(p) then count_files(shown(p.mode), p.files)
+  end
+
+test "flags never become file names" forall (args: List[Text])
+= match parse_args(args, Parsed { mode: no_flags, files: [] })
+    case Ok(p) then list.all(p.files, fn (f: Text) -> Bool = not text.starts_with(f, "-"))
+    case Err(arg) then text.starts_with(arg, "-")
+  end
+
+test "words are the runs between whitespace" forall (ws: List[Text])
+= do
+    let pieces = list.filter(ws, fn (w: Text) -> Bool = w != "" and list.length(text.words(w)) == 1 and text.trim(w) == w)
+    count(text.join(pieces, " \t\n")).words == list.length(pieces)
+  end
+
+test "one line per newline" forall (lines: List[Text])
+= count(text.join(list.map(lines, fn (l: Text) -> Text = text.replace(l, "\n", "") ++ "\n"), "")).lines == list.length(lines)
+
+test "the total adds up the bytes" forall (a: Text, b: Text)
+= total([count(a), count(b)]).bytes == text.byte_length(a ++ b)

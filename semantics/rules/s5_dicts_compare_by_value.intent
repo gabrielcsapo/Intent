@@ -1,0 +1,16 @@
+-- rule: S5 values have one order
+-- Dicts as keys are ordered by their contents, never by where they sit in memory.
+-- expect stdout: true true true
+module s5_dicts_compare_by_value
+use console
+use dict
+
+fn main() -> Unit
+  uses console
+= do
+    let big = dict.put(dict.empty(), "z", 1)
+    let small = dict.put(dict.empty(), "a", 1)
+    let d = dict.put(dict.put(dict.empty(), big, "big"), small, "small")
+    let again = dict.put(dict.empty(), "a", 1)
+    console.write_line("{dict.values(d) == ["small", "big"]} {dict.has(d, again)} {again == small}")
+  end

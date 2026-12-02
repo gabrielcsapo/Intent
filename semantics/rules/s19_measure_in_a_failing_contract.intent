@@ -1,0 +1,21 @@
+-- rule: S19 a 'decreases' is worked out like a contract
+-- The measure of digits divides 100 by n, which fails when n is 0. A measure that fails
+-- while it is worked out is a broken 'decreases', as a contract that fails is a broken
+-- contract (rule S12).
+-- expect stdout: 2
+-- expect stderr-has: decreases 'digits' broken: working out 'decreases int.trunc_div(100, n)' failed: division by zero
+-- expect exit: 1
+module s19_measure_in_a_failing_contract
+use console
+use int
+
+fn digits(n: Int) -> Int
+  decreases int.trunc_div(100, n)
+= if n >= 100 then 0 else 1 + digits(n * 10)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{digits(1)}")
+    console.write_line("{digits(0)}")
+  end

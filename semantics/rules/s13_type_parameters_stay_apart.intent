@@ -1,0 +1,13 @@
+-- rule: S13 every expression has one type before the program runs
+-- pick promises its first parameter's type T but returns the second's, U. Called with two
+-- Ints it printed 2 before S13; inside a generic function T and U are different types.
+-- expect check-error: this is U, but 'pick' promises T
+module s13_type_parameters_stay_apart
+use console
+
+fn pick[T, U](a: T, b: U) -> T
+= b
+
+fn main() -> Unit
+  uses console
+= console.write_line("{pick(1, 2)}")

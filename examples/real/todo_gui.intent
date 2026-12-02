@@ -1,0 +1,196 @@
+module todo_gui
+use console
+use fs
+use int
+use list
+use text
+
+-- TodoMVC (todomvc.com) in The Elm Architecture (guide.elm-lang.org/architecture):
+-- a Model, the Msgs a user can send, a pure update, and a pure view that
+-- returns a tree of Html. A host turns Msgs from clicks and keys into update
+-- calls and draws the tree; here the host replays a script of Msgs and writes
+-- the page to todo.html, so the whole app is testable without a browser.
+
+type Todo = { id: Int, title: Text, done: Bool }
+
+type Filter = All | Active | Completed
+
+type Model = { todos: List[Todo], draft: Text, filter: Filter, next_id: Int }
+
+type Msg =
+  | Typed(text: Text)
+  | Add
+  | Toggle(id: Int)
+  | Remove(id: Int)
+  | ClearCompleted
+  | Show(filter: Filter)
+
+type Attr = { name: Text, value: Text }
+
+type Html = Element(tag: Text, attrs: List[Attr], children: List[Html]) | Words(text: Text)
+
+const empty: Model = Model { todos: [], draft: "", filter: All, next_id: 1 }
+
+fn update(m: Model, msg: Msg) -> Model
+  ensures result.next_id >= m.next_id
+= match msg
+    case Typed(t) then m with { draft: t }
+    case Add then
+      if text.trim(m.draft) == ""
+      then m
+      else m with {
+          todos: m.todos ++ [Todo { id: m.next_id, title: text.trim(m.draft), done: false }],
+          draft: "",
+          next_id: m.next_id + 1,
+        }
+    case Toggle(id) then m with {
+        todos: list.map(m.todos, fn (t: Todo) -> Todo = if t.id == id
+          then t with { done: not t.done }
+          else t),
+      }
+    case Remove(id) then m with { todos: list.filter(m.todos, fn (t: Todo) -> Bool = t.id != id) }
+    case ClearCompleted then
+      m with { todos: list.filter(m.todos, fn (t: Todo) -> Bool = not t.done) }
+    case Show(f) then m with { filter: f }
+  end
+
+fn visible(m: Model) -> List[Todo]
+= match m.filter
+    case All then m.todos
+    case Active then list.filter(m.todos, fn (t: Todo) -> Bool = not t.done)
+    case Completed then list.filter(m.todos, fn (t: Todo) -> Bool = t.done)
+  end
+
+fn left(m: Model) -> Int
+= list.count(m.todos, fn (t: Todo) -> Bool = not t.done)
+
+-- ---------- view ----------
+
+fn el(tag: Text, attrs: List[Attr], children: List[Html]) -> Html
+= Element(tag, attrs, children)
+
+fn attr(name: Text, value: Text) -> Attr
+= Attr { name: name, value: value }
+
+fn view_todo(t: Todo) -> Html
+= el("li", [attr("class", if t.done then "completed" else "")], [
+    el(
+      "input",
+      [attr("class", "toggle"), attr("type", "checkbox"), attr("data-msg", "toggle {t.id}")],
+      [],
+    ),
+    el("label", [], [Words(t.title)]),
+    el("button", [attr("class", "destroy"), attr("data-msg", "remove {t.id}")], []),
+  ])
+
+fn filter_link(current: Filter, f: Filter, label: Text) -> Html
+= el(
+    "a",
+    [attr("class", if current == f then "selected" else ""), attr("data-msg", "show {label}")],
+    [Words(label)],
+  )
+
+fn count_label(n: Int) -> Text
+  example count_label(1) == "1 item left"
+  example count_label(2) == "2 items left"
+= if n == 1 then "1 item left" else "{n} items left"
+
+fn view(m: Model) -> Html
+= el("section", [attr("class", "todoapp")], [
+    el("h1", [], [Words("todos")]),
+    el(
+      "input",
+      [
+        attr("class", "new-todo"),
+        attr("placeholder", "What needs to be done?"),
+        attr("value", m.draft),
+      ],
+      [],
+    ),
+    el("ul", [attr("class", "todo-list")], list.map(visible(m), view_todo)),
+    el("footer", [attr("class", "footer")], [
+        el("span", [attr("class", "todo-count")], [Words(count_label(left(m)))]),
+        filter_link(m.filter, All, "All"),
+        filter_link(m.filter, Active, "Active"),
+        filter_link(m.filter, Completed, "Completed"),
+      ]),
+  ])
+
+-- ---------- drawing ----------
+
+fn escape(t: Text) -> Text
+  example escape("<b>&\"") == "&lt;b&gt;&amp;&quot;"
+= text.replace(
+    text.replace(text.replace(text.replace(t, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"),
+    "\"",
+    "&quot;",
+  )
+
+fn render_attr(a: Attr) -> Text
+= " {a.name}=\"{escape(a.value)}\""
+
+fn render(h: Html) -> Text
+= match h
+    case Words(t) then escape(t)
+    case Element(tag, attrs, children) then do
+        let open = text.join(list.map(attrs, render_attr), "")
+        let inner = text.join(list.map(children, render), "")
+        "<{tag}{open}>{inner}</{tag}>"
+      end
+  end
+
+-- ---------- host ----------
+
+fn replay(msgs: List[Msg]) -> Model
+= for msg in msgs fold m = empty do
+    update(m, msg)
+  end
+
+const script: List[Msg] = [
+    Typed("Write the grammar"),
+    Add,
+    Typed("Run the examples"),
+    Add,
+    Typed("  "),
+    Add,
+    Typed("Measure <everything>"),
+    Add,
+    Toggle(1),
+    Show(Active),
+  ]
+
+fn main() -> Int
+  uses console, fs
+= do
+    let page = "<!doctype html><meta charset=utf-8><title>todos</title>{render(view(replay(script)))}\n"
+    match fs.write_text("todo.html", page)
+      case Ok(_) then do
+          console.write_line("wrote todo.html ({text.byte_length(page)} bytes, {left(replay(script))} left)")
+          0
+        end
+      case Err(why) then do
+          console.write_line("can't write todo.html: {why}")
+          1
+        end
+    end
+  end
+
+test "blank drafts are not added"
+= replay([Typed("   "), Add]).todos == []
+
+test "ids stay unique" forall (titles: List[Text])
+= do
+    let m = for t in titles fold acc = empty do
+        update(update(acc, Typed("x{t}")), Add)
+      end
+    let ids = list.map(m.todos, fn (t: Todo) -> Int = t.id)
+    list.length(ids) == list.length(titles) and list.sort(ids) == ids
+  end
+
+test "the counter counts what is left" forall (toggles: List[Int])
+= do
+    let m = for k in toggles fold acc = replay(script) do
+        update(acc, Toggle(int.floor_mod(k, 4) + 1))
+      end
+    left(m) == list.length(visible(m with { filter: Active }))
+  end

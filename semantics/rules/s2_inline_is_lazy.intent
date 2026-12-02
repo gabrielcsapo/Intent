@@ -1,0 +1,13 @@
+-- rule: S2 lets are strict
+-- The same computation inside the branch only runs when the branch is taken.
+-- expect stdout: 0
+-- expect exit: 0
+module s2_inline_is_lazy
+use console
+
+fn pick(c: Bool, a: Int) -> Int
+= if c then a * a else 0
+
+fn main() -> Unit
+  uses console
+= console.write_line("{pick(false, 4000000000)}")

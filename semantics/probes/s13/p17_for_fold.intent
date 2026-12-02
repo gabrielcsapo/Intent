@@ -1,0 +1,6 @@
+module p17_for_fold
+use console
+
+fn main() -> Unit
+  uses console
+= console.write_line("{for x in [1, 2] fold acc = "" do acc ++ x end}")

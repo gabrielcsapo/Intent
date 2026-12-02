@@ -1,0 +1,7 @@
+module p09
+use console
+use list
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.length(-9000000000000000000 ..< 9000000000000000000)}")

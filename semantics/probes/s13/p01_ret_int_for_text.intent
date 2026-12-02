@@ -1,0 +1,9 @@
+module p01_ret_int_for_text
+use console
+
+fn f(x: Int) -> Text
+= x + 1
+
+fn main() -> Unit
+  uses console
+= console.write_line(f(1))

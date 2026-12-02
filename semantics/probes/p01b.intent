@@ -1,0 +1,13 @@
+module p01b
+use console
+
+fn tick(label: Text, n: Int) -> Int
+  uses console
+= do
+    console.write_line(label)
+    n
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("sum {tick("b", 2) + tick("a", 1)}")

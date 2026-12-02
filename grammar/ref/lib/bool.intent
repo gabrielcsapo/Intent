@@ -1,0 +1,8 @@
+module bool
+
+fn to_text(b: Bool) -> Text
+  example to_text(true) == "true"
+= if b then "true" else "false"
+
+law to_text_in_text(b: Bool)
+= "{b}" == to_text(b)

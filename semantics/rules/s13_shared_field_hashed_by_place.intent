@@ -1,0 +1,35 @@
+-- rule: S13 every expression has one type before the program runs
+-- A and B both have a field named n. Since S13 the checker knows which record each read and
+-- each 'with' is from, so the hash names A's n by its place in A, as it does every other
+-- field: renaming it (the next file calls it p) leaves the hash alone, and reading another
+-- place changes it.
+-- expect stdout: 8 4
+-- expect same-hash: total s13_shared_field_renamed.intent total
+-- expect same-hash: bump s13_shared_field_renamed.intent bump
+-- expect other-hash: first s13_shared_field_hashed_by_place.intent second
+module s13_shared_field_hashed_by_place
+use console
+
+type A = { n: Int, m: Int }
+
+type B = { n: Int }
+
+fn total(a: A) -> Int
+= a.n + a.m
+
+fn bump(a: A) -> A
+= a with { n: a.n + 1 }
+
+fn first(a: A) -> Int
+= a.n
+
+fn second(a: A) -> Int
+= a.m
+
+fn main() -> Unit
+  uses console
+= do
+    let a = A { n: 3, m: 4 }
+    let b = B { n: 0 }
+    console.write_line("{total(bump(a)) - b.n} {second(a)}")
+  end

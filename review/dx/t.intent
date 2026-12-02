@@ -1,0 +1,19 @@
+module t
+use list
+
+fn clamp(x: Int, lo: Int, hi: Int) -> Int
+  requires lo <= hi
+  ensures result >= lo and result <= hi
+  example clamp(5, 0, 3) == 3
+  example clamp(-1, 0, 3) == 1
+= if x < lo then lo else if x > hi then hi else x
+
+fn mean(xs: List[Int]) -> Int
+  ensures result >= 0
+= list.sum(xs)
+
+test "mean of empty" = mean([]) == 0
+test "clamp in range" forall (x: Int, lo: Int, hi: Int)
+  requires lo <= hi
+= clamp(x, lo, hi) >= lo
+test "mean nonneg" forall (xs: List[Int]) = mean(xs) >= 0

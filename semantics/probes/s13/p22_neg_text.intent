@@ -1,0 +1,6 @@
+module p22_neg_text
+use console
+
+fn main() -> Unit
+  uses console
+= console.write_line("{-"a"}")

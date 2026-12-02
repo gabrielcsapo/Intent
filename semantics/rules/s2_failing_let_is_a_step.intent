@@ -1,0 +1,18 @@
+-- rule: S2 lets are strict
+-- 'let big = a * a' runs even when big isn't used, so this fails; s2_inline_is_lazy doesn't.
+-- The two mean different things, so they must hash differently.
+-- expect stderr-has: integer overflow in a * a
+-- expect exit: 1
+-- expect other-hash: pick s2_inline_is_lazy.intent pick
+module s2_failing_let_is_a_step
+use console
+
+fn pick(c: Bool, a: Int) -> Int
+= do
+    let big = a * a
+    if c then big else 0
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{pick(false, 4000000000)}")

@@ -1,0 +1,17 @@
+-- rule: S11 a run can be recorded and replayed
+-- The clock is an input like any other: a replay gives back the recorded readings, so
+-- its output has the same digits as the recorded run, not just the same shape.
+-- expect stdout: the clock reads twice, in order: true
+module s11_clock_is_an_input
+use clock
+use console
+
+fn main() -> Unit
+  uses clock, console
+= do
+    let a = clock.monotonic_ms()
+    let b = clock.monotonic_ms()
+    let now = clock.unix_ms()
+    console.write_line("the clock reads twice, in order: {b >= a}")
+    console.error_line("readings {a} {b} {now}")
+  end

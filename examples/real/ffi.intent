@@ -1,0 +1,44 @@
+module ffi
+use console
+use int
+use text
+
+-- Calling C: three libc functions from ISO C (C11 7.22.6.1 labs,
+-- 7.24.6.3 strlen, 7.22.1.2 atol), bound with extern. The contracts guard the
+-- boundary: they are checked on every call, so a C function that breaks its
+-- promise is caught where it happens, not three calls later.
+
+extern fn labs(n: Int) -> Int
+  uses ffi
+  requires n > -9223372036854775807
+  ensures result >= 0
+= "labs"
+
+extern fn strlen(s: Text) -> Int
+  uses ffi
+  ensures result == text.byte_length(s)
+= "strlen"
+
+extern fn atol(s: Text) -> Int
+  uses ffi
+= "atol"
+
+-- Intent's own parser says no where atol says 0, so callers can tell "0" from "zero".
+fn parse_both(s: Text) -> Text
+  uses ffi
+= match int.parse(s)
+    case Some(n) then "int.parse: {n}, atol: {atol(s)}"
+    case None then "int.parse: no number, atol: {atol(s)}"
+  end
+
+fn main() -> Int
+  uses console, ffi
+= do
+    console.write_line("labs(-42) = {labs(-42)}")
+    let word = "héllo"
+    console.write_line("strlen(\"{word}\") = {strlen(word)} bytes, {text.char_count(word)} characters")
+    for s in ["123", "0", "12abc", "abc"] do
+      console.write_line("{s}: {parse_both(s)}")
+    end
+    0
+  end

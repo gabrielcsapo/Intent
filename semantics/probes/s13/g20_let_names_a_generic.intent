@@ -1,0 +1,12 @@
+module g20_let_names_a_generic
+use console
+use list
+
+fn main() -> Unit
+  uses console
+= do
+    let rev = list.reverse
+    let a = rev([1, 2])
+    let b = rev(["x"])
+    console.write_line("{list.length(a)} {list.length(b)}")
+  end

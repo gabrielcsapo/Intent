@@ -1,0 +1,187 @@
+module scheduler
+use console
+use int
+use list
+
+-- The round-robin scheduler from xv6 (MIT 6.1810), kernel/proc.c: scheduler(),
+-- yield(), sleep() and wakeup(), with the process states of kernel/proc.h.
+-- xv6 loops over a fixed process table, runs the first RUNNABLE process until
+-- the timer interrupt makes it yield, then moves on. Here the CPU, the timer
+-- and swtch() are simulated, so the policy can be checked with contracts and
+-- tests; the state machine is the same.
+
+type State = Unused | Sleeping(chan: Int) | Runnable | Running | Zombie
+
+-- What a process does next. Compute burns ticks; the timer preempts it every quantum.
+type Step = Compute(ticks: Int) | Sleep(chan: Int) | Wakeup(chan: Int) | Exit
+
+type Proc = { pid: Int, name: Text, state: State, steps: List[Step], ran: Int }
+
+type Machine = { procs: List[Proc], next: Int, tick: Int, log: List[Text] }
+
+const quantum: Int = 2
+
+fn is_running(p: Proc) -> Bool
+= p.state is Running
+
+fn is_runnable(p: Proc) -> Bool
+= p.state is Runnable
+
+fn is_live(p: Proc) -> Bool
+= match p.state
+    case Unused then false
+    case Zombie then false
+    case Sleeping(_) then true
+    case Runnable then true
+    case Running then true
+  end
+
+-- xv6's invariant: one CPU, so at most one process is RUNNING.
+fn well_formed(m: Machine) -> Bool
+= list.count(m.procs, is_running) <= 1 and m.next >= 0 and m.next < int.max(list.length(m.procs), 1)
+
+-- Round robin: search the table starting after the last process that ran.
+fn pick(procs: List[Proc], start: Int) -> Option[Int]
+  requires start >= 0
+  ensures match result
+      case Some(i) then i >= 0 and i < list.length(procs)
+      case None then true
+    end
+  example pick([], 0) == None
+= list.find(
+    list.map(0 ..< list.length(procs), fn (k: Int) -> Int =
+        int.floor_mod(start + k, list.length(procs))),
+    fn (i: Int) -> Bool = match list.get(procs, i)
+        case Some(p) then is_runnable(p)
+        case None then false
+      end,
+  )
+
+fn set(procs: List[Proc], i: Int, p: Proc) -> List[Proc]
+  ensures list.length(result) == list.length(procs)
+= list.take(procs, i) ++ [p] ++ list.drop(procs, i + 1)
+
+-- wakeup(chan): every process sleeping on chan becomes RUNNABLE.
+fn wakeup(procs: List[Proc], chan: Int) -> List[Proc]
+  ensures list.length(result) == list.length(procs)
+= list.map(procs, fn (p: Proc) -> Proc = match p.state
+    case Sleeping(c) then if c == chan then p with { state: Runnable } else p
+    case Unused then p
+    case Runnable then p
+    case Running then p
+    case Zombie then p
+  end)
+
+-- Run process i for up to one quantum and return the machine after it gives up the CPU.
+fn run_slice(m: Machine, i: Int, p: Proc) -> Machine
+  requires well_formed(m)
+  ensures well_formed(result)
+= do
+    let line = "t={m.tick} pid {p.pid} ({p.name})"
+    let after = int.floor_mod(i + 1, list.length(m.procs))
+    match p.steps
+      case [] then m with {
+          procs: set(m.procs, i, p with { state: Zombie }),
+          next: after,
+          log: m.log ++ ["{line} exits"],
+        }
+      case [step, ..rest] then
+        match step
+          case Exit then m with {
+              procs: set(m.procs, i, p with { state: Zombie, steps: [] }),
+              next: after,
+              log: m.log ++ ["{line} exits"],
+            }
+          case Sleep(chan) then m with {
+              procs: set(m.procs, i, p with { state: Sleeping(chan), steps: rest }),
+              next: after,
+              log: m.log ++ ["{line} sleeps on {chan}"],
+            }
+          case Wakeup(chan) then do
+              let woken = wakeup(set(m.procs, i, p with { state: Runnable, steps: rest }), chan)
+              m with { procs: woken, next: after, log: m.log ++ ["{line} wakes channel {chan}"] }
+            end
+          case Compute(ticks) then do
+              let used = int.min(ticks, quantum)
+              let left = if ticks > quantum then [Compute(ticks - quantum)] ++ rest else rest
+              let p2 = p with { state: Runnable, steps: left, ran: p.ran + used }
+              m with {
+                procs: set(m.procs, i, p2),
+                next: after,
+                tick: m.tick + used,
+                log: m.log ++ ["{line} runs {used} tick(s)"],
+              }
+            end
+        end
+    end
+  end
+
+-- scheduler(): forever pick a RUNNABLE process; stop when nothing is live,
+-- or report a deadlock when everything left is asleep.
+fn scheduler(m: Machine, budget: Int) -> Machine
+  requires well_formed(m)
+  ensures well_formed(result)
+  decreases budget
+= if budget == 0
+  then m with { log: m.log ++ ["out of budget"] }
+  else
+    match pick(m.procs, m.next)
+      case Some(i) then
+        match list.get(m.procs, i)
+          case Some(p) then scheduler(
+              run_slice(
+                m with { procs: set(m.procs, i, p with { state: Running }) },
+                i,
+                p with { state: Running },
+              ),
+              budget - 1,
+            )
+          case None then m
+        end
+      case None then
+        if list.any(m.procs, is_live)
+        then m with { log: m.log ++ ["deadlock: every live process is asleep"] }
+        else m with { log: m.log ++ ["all processes exited at t={m.tick}"] }
+    end
+
+fn proc(pid: Int, name: Text, steps: List[Step]) -> Proc
+= Proc { pid: pid, name: name, state: Runnable, steps: steps, ran: 0 }
+
+fn boot(procs: List[Proc]) -> Machine
+= Machine { procs: procs, next: 0, tick: 0, log: [] }
+
+-- The pipe pattern from xv6's pipewrite/piperead: the reader sleeps until the writer wakes it.
+const demo: List[Proc] = [
+    proc(1, "init", [Compute(1), Exit]),
+    proc(2, "reader", [Sleep(7), Compute(3), Exit]),
+    proc(3, "writer", [Compute(5), Wakeup(7), Exit]),
+  ]
+
+fn main() -> Int
+  uses console
+= do
+    let done = scheduler(boot(demo), 100)
+    for line in done.log do
+      console.write_line(line)
+    end
+    0
+  end
+
+fn total_ticks(ps: List[Proc]) -> Int
+= list.sum(list.map(ps, fn (p: Proc) -> Int = p.ran))
+
+test "every tick of work runs exactly once"
+= total_ticks(scheduler(boot(demo), 100).procs) == 1 + 3 + 5
+
+test "sleeping forever is reported as a deadlock"
+= list.contains(
+    scheduler(boot([proc(1, "lonely", [Sleep(1), Exit])]), 10).log,
+    "deadlock: every live process is asleep",
+  )
+
+test "round robin takes turns" forall (a: Int, b: Int)
+  requires a >= 1 and a <= 20 and b >= 1 and b <= 20
+= do
+    let m = scheduler(boot([proc(1, "a", [Compute(a)]), proc(2, "b", [Compute(b)])]), 100)
+    total_ticks(m.procs) == a + b and m.tick == a + b
+  end

@@ -1,0 +1,15 @@
+-- rule: S6 one depth limit
+-- depth(n) takes 5 levels a call, so 799998 calls is the deepest that fits in list.par_map, on every thread and build.
+-- expect stdout: 799999
+-- expect exit: 0
+module s6_depth_par_map_799998
+use console
+use list
+
+fn depth(n: Int) -> Int
+  decreases n
+= if n == 0 then 0 else 1 + depth(n - 1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.sum(list.par_map([799998, 1], depth))}")

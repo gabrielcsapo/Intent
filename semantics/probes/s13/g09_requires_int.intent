@@ -1,0 +1,9 @@
+module g09_requires_int
+use console
+fn f(x: Int) -> Int
+  requires x + 1
+= x
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f(1)}")

@@ -1,0 +1,165 @@
+module wc
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+-- Counts lines (newline bytes), words (maximal runs of non-whitespace) and bytes.
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- Which counts to show. With no flags, all three are shown.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Args = { show: Show, files: List[Text] }
+
+type Outcome = Counted(name: Text, counts: Counts) | Missing(name: Text)
+
+type Scan = { words: Int, in_word: Bool }
+
+const no_counts: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+-- Whitespace is space, tab, newline, vertical tab, form feed and carriage return.
+fn is_space(b: Int) -> Bool
+  example is_space(32) == true
+  example is_space(11) == true
+  example is_space(65) == false
+= b == 32 or (b >= 9 and b <= 13)
+
+fn count_words(t: Text) -> Int
+  ensures result >= 0 and result <= text.byte_length(t)
+  example count_words("") == 0
+  example count_words("  one\ttwo\nx ") == 3
+  example count_words("a\rb\r\n") == 2
+= do
+    let scan = for b in text.bytes(t) fold s = Scan { words: 0, in_word: false } do
+        if is_space(b)
+        then s with { in_word: false }
+        else if s.in_word then s else Scan { words: s.words + 1, in_word: true }
+      end
+    scan.words
+  end
+
+fn count(t: Text) -> Counts
+  ensures result.bytes == text.byte_length(t)
+  example count("hello world\n") == Counts { lines: 1, words: 2, bytes: 12 }
+  example count("") == no_counts
+= Counts { lines: text.count(t, "\n"), words: count_words(t), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn is_flag(arg: Text) -> Bool
+= list.contains(["-l", "-w", "-c"], arg)
+
+-- The first argument that looks like an option but is not one, if any.
+fn unknown_option(args: List[Text]) -> Option[Text]
+  example unknown_option(["-l", "a", "-c"]) == None
+  example unknown_option(["a", "-x", "-y"]) == Some("-x")
+= list.find(args, fn (a: Text) -> Bool = text.starts_with(a, "-") and not is_flag(a))
+
+fn parse_args(args: List[Text]) -> Result[Args, Text]
+  example parse_args(["-w", "f", "-l", "-w"]) == Ok(Args { show: Show { lines: true, words: true, bytes: false }, files: ["f"] })
+  example parse_args(["f", "g"]) == Ok(Args { show: Show { lines: true, words: true, bytes: true }, files: ["f", "g"] })
+  example parse_args(["f", "--lines"]) == Err("--lines")
+= match unknown_option(args)
+    case Some(bad) then Err(bad)
+    case None then do
+        let lines = list.contains(args, "-l")
+        let words = list.contains(args, "-w")
+        let bytes = list.contains(args, "-c")
+        let any = lines or words or bytes
+        let show = if any
+          then Show { lines: lines, words: words, bytes: bytes }
+          else Show { lines: true, words: true, bytes: true }
+        Ok(Args { show: show, files: list.filter(args, fn (a: Text) -> Bool = not text.starts_with(a, "-")) })
+      end
+  end
+
+fn shown(s: Show) -> Int
+  ensures result >= 0 and result <= 3
+= list.count([s.lines, s.words, s.bytes], fn (b: Bool) -> Bool = b)
+
+-- The chosen counts, always in the order lines, words, bytes.
+fn chosen(c: Counts, s: Show) -> List[Int]
+  ensures list.length(result) == shown(s)
+  example chosen(Counts { lines: 1, words: 2, bytes: 3 }, Show { lines: false, words: true, bytes: true }) == [2, 3]
+= list.concat([
+    if s.lines then [c.lines] else [],
+    if s.words then [c.words] else [],
+    if s.bytes then [c.bytes] else [],
+  ])
+
+fn digits(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digits(0) == 1
+  example digits(9) == 1
+  example digits(10) == 2
+= text.byte_length(int.to_text(n))
+
+fn total(outcomes: List[Outcome]) -> Counts
+= for o in outcomes fold acc = no_counts do
+    match o
+      case Counted(_, c) then add(acc, c)
+      case Missing(_) then acc
+    end
+  end
+
+-- W is 1 for one count of one file; otherwise the digits of the total byte count.
+fn width(s: Show, outcomes: List[Outcome]) -> Int
+  ensures result >= 1
+= if shown(s) == 1 and list.length(outcomes) == 1
+  then 1
+  else digits(total(outcomes).bytes)
+
+fn format_line(c: Counts, s: Show, w: Int, name: Text) -> Text
+  requires w >= 1
+  example format_line(Counts { lines: 1, words: 2, bytes: 12 }, Show { lines: true, words: true, bytes: true }, 2, "a.txt") == " 1  2 12 a.txt"
+= text.join(list.map(chosen(c, s), fn (n: Int) -> Text = text.pad_left(int.to_text(n), w, " ")) ++ [name], " ")
+
+fn report(o: Outcome, s: Show, w: Int) -> Text
+= match o
+    case Counted(name, c) then format_line(c, s, w, name)
+    case Missing(name) then "wc: {name}: No such file or directory"
+  end
+
+fn read_one(name: Text) -> Outcome
+  uses fs
+= match fs.read_text(name)
+    case Ok(t) then Counted(name, count(t))
+    case Err(_) then Missing(name)
+  end
+
+fn run_wc(a: Args) -> Int
+  uses console, fs
+= do
+    let outcomes = for name in a.files fold acc = [] do acc ++ [read_one(name)] end
+    let w = width(a.show, outcomes)
+    for o in outcomes do console.write_line(report(o, a.show, w)) end
+    if list.length(outcomes) > 1 then console.write_line(format_line(total(outcomes), a.show, w, "total")) else ()
+    if list.any(outcomes, fn (o: Outcome) -> Bool = o is Missing) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args())
+    case Err(bad) then do
+        console.write_line("wc: unknown option '{bad}'")
+        2
+      end
+    case Ok(a) then run_wc(a)
+  end
+
+test "a space between two texts adds their word counts" forall (a: Text, b: Text)
+= count_words(a ++ " " ++ b) == count_words(a) + count_words(b)
+
+test "lines count newline bytes" forall (a: Text, b: Text)
+= count(a ++ "\n" ++ b).lines == count(a).lines + count(b).lines + 1
+
+test "counts add up over concatenation of lines" forall (a: Text, b: Text)
+= add(count(a ++ "\n"), count(b)) == count(a ++ "\n" ++ b)
+
+test "flags never change which files are read" forall (files: List[Text])
+  requires list.all(files, fn (f: Text) -> Bool = not text.starts_with(f, "-"))
+= match parse_args(["-c"] ++ files ++ ["-l"])
+    case Ok(a) then a.files == files and shown(a.show) == 2
+    case Err(_) then false
+  end

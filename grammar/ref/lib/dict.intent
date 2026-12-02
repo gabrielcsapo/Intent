@@ -1,0 +1,35 @@
+module dict
+
+-- Dict[K, V] is an immutable map with keys kept in order, so keys and values
+-- come back the same way every run. It has no constructors: the functions here
+-- make and read it. Other modules write dict.Dict[K, V].
+type Dict[K, V]
+
+extern fn empty[K, V]() -> Dict[K, V]
+= "intent_dict_empty"
+
+extern fn put[K, V](d: Dict[K, V], key: K, value: V) -> Dict[K, V]
+  example size(put(put(empty(), "a", 1), "a", 2)) == 1
+= "intent_dict_put"
+
+extern fn get[K, V](d: Dict[K, V], key: K) -> Option[V]
+  example get(put(empty(), "a", 1), "a") == Some(1)
+= "intent_dict_get"
+
+extern fn remove[K, V](d: Dict[K, V], key: K) -> Dict[K, V]
+= "intent_dict_remove"
+
+extern fn has[K, V](d: Dict[K, V], key: K) -> Bool
+= "intent_dict_has"
+
+-- In key order.
+extern fn keys[K, V](d: Dict[K, V]) -> List[K]
+  example keys(put(put(empty(), "b", 1), "a", 2)) == ["a", "b"]
+= "intent_dict_keys"
+
+-- In key order.
+extern fn values[K, V](d: Dict[K, V]) -> List[V]
+= "intent_dict_values"
+
+extern fn size[K, V](d: Dict[K, V]) -> Int
+= "intent_dict_size"

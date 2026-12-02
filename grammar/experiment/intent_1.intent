@@ -1,0 +1,47 @@
+module attempt1
+
+type Pair = { key: Text, value: Text }
+
+type Item = { price: Int, qty: Int, paid: Bool }
+
+fn clamp(x: Int, lo: Int, hi: Int) -> Int
+  requires lo <= hi
+  ensures lo <= result and result <= hi
+  example clamp(-5, 0, 10) == 0
+  example clamp(15, 0, 10) == 10
+  example clamp(7, 0, 10) == 7
+= if x < lo then lo else if x > hi then hi else x
+
+fn count_vowels(t: Text) -> Int
+  ensures result >= 0 and result <= text.char_count(t)
+  example count_vowels("Hello, World") == 3
+  example count_vowels("AEIOU aeiou") == 10
+  example count_vowels("xyz") == 0
+  example count_vowels("") == 0
+= list.count(text.chars(text.ascii_lower(t)), fn (c: Text) -> Bool = list.contains(["a", "e", "i", "o", "u"], c))
+
+fn parse_kv(line: Text) -> Option[Pair]
+  example parse_kv("a = 1") == Some(Pair { key: "a", value: "1" })
+  example parse_kv("x=y=z") == Some(Pair { key: "x", value: "y=z" })
+  example parse_kv("=5") == None
+  example parse_kv("novalue") == None
+  example parse_kv("k=") == Some(Pair { key: "k", value: "" })
+= match text.split_once(line, "=")
+    case Some(parts) then
+      if text.trim(parts.before) == ""
+      then None
+      else Some(Pair { key: text.trim(parts.before), value: text.trim(parts.after) })
+    case None then None
+  end
+
+fn total_due(items: List[Item]) -> Int
+  example total_due([]) == 0
+  example total_due([Item { price: 3, qty: 2, paid: false }, Item { price: 100, qty: 1, paid: true }, Item { price: 5, qty: 1, paid: false }]) == 11
+= list.sum(list.map(list.filter(items, fn (i: Item) -> Bool = not i.paid), fn (i: Item) -> Int = i.price * i.qty))
+
+test "clamp stays in range" forall (x: Int, lo: Int, hi: Int)
+  requires lo <= hi
+= lo <= clamp(x, lo, hi) and clamp(x, lo, hi) <= hi
+
+test "paid items cost nothing" forall (price: Int, qty: Int)
+= total_due([Item { price: price, qty: qty, paid: true }]) == 0

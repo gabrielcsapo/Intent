@@ -1,0 +1,9 @@
+-- Effects are part of the signature. `report` may print; pure code may not.
+fn double(x: Int) -> Int
+  ensures result == x * 2
+= x + x
+
+fn report(x: Int) -> Int
+  uses console
+  ensures result == double(x)
+= print(double(x))

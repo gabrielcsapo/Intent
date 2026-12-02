@@ -1,0 +1,16 @@
+-- rule: S3 laws must be sound
+-- option.unwrap_or(o, d) evaluates d; the match it stands for doesn't when o is Some.
+-- With a fallback that can fail, the law must not merge them.
+-- expect stderr-has: integer overflow in a * a
+-- expect exit: 1
+-- expect other-hash: get_or s3_match_is_lazy.intent get_or
+module s3_law_needs_total_fallback
+use console
+use option
+
+fn get_or(o: Option[Int], a: Int) -> Int
+= option.unwrap_or(o, a * a)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{get_or(Some(1), 4000000000)}")

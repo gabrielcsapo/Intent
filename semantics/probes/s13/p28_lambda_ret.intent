@@ -1,0 +1,8 @@
+module p28_lambda_ret
+use console
+
+use list
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.length(list.map([1], fn (x: Int) -> Int = "s"))}")

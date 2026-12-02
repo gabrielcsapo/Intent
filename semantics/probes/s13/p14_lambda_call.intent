@@ -1,0 +1,9 @@
+module p14_lambda_call
+use console
+
+fn apply(k: fn (Int) -> Int) -> Int
+= k(1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{apply(fn (s: Text) -> Text = s)}")

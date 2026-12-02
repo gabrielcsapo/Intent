@@ -1,0 +1,10 @@
+module p12
+use console
+use task
+
+fn main() -> Unit
+  uses console, task
+= do
+    let a = task.spawn(fn () -> Int = 7)
+    console.write_line("{task.join(a) + task.join(a)}")
+  end

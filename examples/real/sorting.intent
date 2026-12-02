@@ -1,0 +1,81 @@
+module sorting
+use clock
+use console
+use int
+use list
+
+-- Merge sort, the textbook algorithm (CLRS ch. 2.3; Knuth TAOCP vol. 3, 5.2.4).
+-- The contracts state what "sorted" means, so callers and tests share one definition.
+
+fn is_sorted(xs: List[Int]) -> Bool
+  example is_sorted([1, 2, 2, 5]) == true
+  example is_sorted([3, 1]) == false
+  example is_sorted([]) == true
+= match xs
+    case [] then true
+    case [_] then true
+    case [a, b, ..rest] then a <= b and is_sorted([b] ++ rest)
+  end
+
+fn merge(a: List[Int], b: List[Int]) -> List[Int]
+  requires is_sorted(a) and is_sorted(b)
+  ensures is_sorted(result)
+  ensures list.length(result) == list.length(a) + list.length(b)
+  example merge([1, 4], [2, 3]) == [1, 2, 3, 4]
+= match a
+    case [] then b
+    case [x, ..xs] then
+      match b
+        case [] then a
+        case [y, ..ys] then if x <= y then [x] ++ merge(xs, b) else [y] ++ merge(a, ys)
+      end
+  end
+
+fn sort(xs: List[Int]) -> List[Int]
+  ensures is_sorted(result)
+  ensures list.length(result) == list.length(xs)
+  decreases list.length(xs)
+  example sort([3, 1, 2]) == [1, 2, 3]
+  example sort([]) == []
+= if list.length(xs) <= 1
+  then xs
+  else do
+      let half = int.floor_div(list.length(xs), 2)
+      merge(sort(list.take(xs, half)), sort(list.drop(xs, half)))
+    end
+
+fn occurrences(xs: List[Int], v: Int) -> Int
+= list.count(xs, fn (x: Int) -> Bool = x == v)
+
+test "sort keeps every element" forall (xs: List[Int], v: Int)
+= occurrences(sort(xs), v) == occurrences(xs, v)
+
+test "sort is idempotent" forall (xs: List[Int])
+= sort(sort(xs)) == sort(xs)
+
+test "sort agrees with the library" forall (xs: List[Int])
+= sort(xs) == list.sort(xs)
+
+type Case = { input: List[Int], expected: List[Int] }
+
+test "known cases"
+= list.all(
+    [
+      Case { input: [], expected: [] },
+      Case { input: [1], expected: [1] },
+      Case { input: [2, 1], expected: [1, 2] },
+      Case { input: [5, -3, 5, 0], expected: [-3, 0, 5, 5] },
+    ],
+    fn (c: Case) -> Bool = sort(c.input) == c.expected,
+  )
+
+fn main() -> Int
+  uses clock, console
+= do
+    let xs = list.map(0 ..< 100000, fn (i: Int) -> Int = int.floor_mod(i * 7919 + 13, 100003))
+    let t0 = clock.monotonic_ms()
+    let s = sort(xs)
+    let t1 = clock.monotonic_ms()
+    console.write_line("sorted {list.length(s)} ints in {t1 - t0} ms, sorted = {is_sorted(s)}")
+    0
+  end

@@ -1,0 +1,5 @@
+module ffi
+effect
+
+-- Calling C. An extern whose symbol is a C function says 'uses ffi', and its
+-- parameters and result are Int, Bool or Text. This module only declares the effect.

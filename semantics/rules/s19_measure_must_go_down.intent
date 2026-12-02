@@ -1,0 +1,21 @@
+-- rule: S19 a call within a recursion group makes its 'decreases' smaller
+-- count_up(0, 4) reaches 4 in two steps of 2; count_up(0, 5) steps past 5, and the call
+-- with i = 6 has n - i = -1. Without S19 it would run until i overflowed; now it fails at
+-- the first call whose measure is below 0, the same way in every build.
+-- expect stdout: 4
+-- expect stderr-has: decreases 'count_up' broken: decreases n - i
+-- expect stderr-has: it is -1, below 0
+-- expect exit: 1
+module s19_measure_must_go_down
+use console
+
+fn count_up(i: Int, n: Int) -> Int
+  decreases n - i
+= if i == n then i else count_up(i + 2, n)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{count_up(0, 4)}")
+    console.write_line("{count_up(0, 5)}")
+  end

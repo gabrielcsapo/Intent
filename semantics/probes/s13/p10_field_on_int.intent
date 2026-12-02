@@ -1,0 +1,11 @@
+module p10_field_on_int
+use console
+
+type P = { x: Int }
+
+fn g(n: Int) -> Int
+= n.x
+
+fn main() -> Unit
+  uses console
+= console.write_line("{g(1)}")

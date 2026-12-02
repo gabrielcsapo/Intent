@@ -1,0 +1,23 @@
+module p02b
+use console
+
+fn num(n: Int) -> Int
+  uses console
+= do
+    console.write_line("num")
+    n
+  end
+
+fn word(w: Text) -> Text
+  uses console
+= do
+    console.write_line("word")
+    w
+  end
+
+fn show(w: Text, n: Int) -> Text
+= "{w}={n}"
+
+fn main() -> Unit
+  uses console
+= console.write_line(show(word("x"), num(1)))

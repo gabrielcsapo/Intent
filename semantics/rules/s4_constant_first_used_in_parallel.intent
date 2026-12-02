@@ -1,0 +1,16 @@
+-- rule: S4 par_map has map's outcome
+-- Every item reads a constant that nobody has computed yet. However the threads race,
+-- it is computed once and every item sees it.
+-- expect stdout: 1400000000
+module s4_constant_first_used_in_parallel
+use console
+use list
+
+const scale: Int = list.sum(list.map(0 ..< 20000, fn (x: Int) -> Int = x * 0 + 1))
+
+fn scaled(x: Int) -> Int
+= x * 0 + scale
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.sum(list.map(list.par_map(0 ..< 70000, scaled), fn (y: Int) -> Int = y))}")

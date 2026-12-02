@@ -1,0 +1,16 @@
+-- rule: S5 values have one order
+-- Two functions are equal only by an address, so == on functions is an error.
+-- expect stderr-has: functions can't be compared with ==
+-- expect exit: 1
+module s5_functions_have_no_equality
+use console
+
+fn inc(x: Int) -> Int
+= x + 1
+
+fn same(f: fn(Int) -> Int, g: fn(Int) -> Int) -> Bool
+= f == g
+
+fn main() -> Unit
+  uses console
+= console.write_line("{same(inc, inc)}")

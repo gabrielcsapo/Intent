@@ -1,0 +1,22 @@
+-- rule: S19 only code that says 'uses forever' may run until it is stopped
+-- tick has no 'decreases'; it says 'uses forever', and so does main, which calls it. Its
+-- last-step calls don't grow the stack, so it runs 3,000,000 steps flat. A forever
+-- recursion still stops where its own code says; it is the signature that says it might not.
+-- expect stdout: 1000000
+-- expect stdout: 2000000
+-- expect stdout: 3000000
+-- expect exit: 0
+module s19_forever_runs_on
+use console
+use int
+
+fn tick(n: Int) -> Unit
+  uses console, forever
+= do
+    if int.floor_mod(n, 1000000) == 0 then console.write_line("{n}") else ()
+    if n == 3000000 then () else tick(n + 1)
+  end
+
+fn main() -> Unit
+  uses console, forever
+= tick(1)

@@ -1,0 +1,23 @@
+-- rule: S15 a recording knows the contracts it ran under
+-- The contract that changes belongs to a function two calls down, and it is an 'ensures',
+-- so the change is found through the whole call graph, not only in 'main'.
+-- expect stdout: 1
+-- expect stdout: 2
+-- expect replay-edit: result >= 0 => result < 2
+-- expect replay-stdout: 1
+-- expect replay-stderr-has: (a contract has changed since it was recorded; the logic hasn't)
+module s15_contract_in_a_callee
+use console
+
+fn inner(n: Int) -> Int
+  ensures result >= 0
+= n + 1
+
+fn outer(n: Int) -> Int
+= inner(n)
+
+fn main() -> Unit
+  uses console
+= for i in 0 ..< 2 do
+    console.write_line("{outer(i)}")
+  end

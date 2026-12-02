@@ -1,0 +1,15 @@
+module g05_ensures_field
+use console
+type P = { x: Int, y: Int }
+
+fn mid(a: P, b: P) -> P
+  requires a.x <= b.x
+  ensures result.x >= a.x
+= P { x: (a.x + b.x), y: a.y }
+
+fn origin(n: Int) -> P
+= P { x: n, y: n }
+
+fn main() -> Unit
+  uses console
+= console.write_line("{mid(origin(0), origin(2)).x}")

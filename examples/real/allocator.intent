@@ -1,0 +1,156 @@
+module allocator
+use console
+use int
+use list
+use option
+
+-- The storage allocator from Kernighan and Ritchie, "The C Programming
+-- Language", 2nd ed., section 8.7: first fit, the found block is split and its
+-- tail end handed out, and free() merges a block with free neighbours.
+-- K&R keeps a circular free list of headers inside the arena. Here the arena is
+-- a list of blocks in address order, so the invariants can be stated and checked.
+
+type Block = { addr: Int, size: Int, free: Bool }
+
+type Heap = { blocks: List[Block], size: Int }
+
+type Alloc = { heap: Heap, addr: Int }
+
+fn ends_at(b: Block) -> Int
+= b.addr + b.size
+
+-- Blocks tile the arena with no gaps, and no two free blocks touch (free() merged them).
+fn tiles(blocks: List[Block], at: Int, size: Int) -> Bool
+= match blocks
+    case [] then at == size
+    case [b] then b.addr == at and b.size > 0 and ends_at(b) == size
+    case [a, b, ..rest] then
+      a.addr == at
+      and a.size > 0
+      and not (a.free and b.free)
+      and tiles([b] ++ rest, ends_at(a), size)
+  end
+
+fn well_formed(h: Heap) -> Bool
+= tiles(h.blocks, 0, h.size)
+
+fn free_total(h: Heap) -> Int
+= list.sum(
+    list.map(list.filter(h.blocks, fn (b: Block) -> Bool = b.free), fn (b: Block) -> Int = b.size),
+  )
+
+fn new_heap(size: Int) -> Heap
+  requires size > 0
+  ensures well_formed(result) and free_total(result) == size
+= Heap { blocks: [Block { addr: 0, size: size, free: true }], size: size }
+
+fn first_fit(blocks: List[Block], n: Int, i: Int) -> Option[Int]
+= match blocks
+    case [] then None
+    case [b, ..rest] then if b.free and b.size >= n then Some(i) else first_fit(rest, n, i + 1)
+  end
+
+-- malloc(n): first fit; an exact fit is taken whole, otherwise the tail is cut off.
+fn malloc(h: Heap, n: Int) -> Option[Alloc]
+  requires well_formed(h) and n > 0
+  ensures match result
+      case Some(a) then well_formed(a.heap) and free_total(a.heap) == free_total(h) - n
+      case None then true
+    end
+  example malloc(new_heap(10), 4)
+    == Some(Alloc {
+        heap: Heap {
+            blocks: [
+                Block { addr: 0, size: 6, free: true },
+                Block { addr: 6, size: 4, free: false },
+              ],
+            size: 10,
+          },
+        addr: 6,
+      })
+  example malloc(new_heap(10), 11) == None
+= option.and_then(first_fit(h.blocks, n, 0), fn (i: Int) -> Option[Alloc] =
+    option.and_then(list.get(h.blocks, i), fn (b: Block) -> Option[Alloc] = do
+        let pieces = if b.size == n
+          then [b with { free: false }]
+          else [b with { size: b.size - n }, Block { addr: ends_at(b) - n, size: n, free: false }]
+        let blocks = list.take(h.blocks, i) ++ pieces ++ list.drop(h.blocks, i + 1)
+        Some(Alloc { heap: h with { blocks: blocks }, addr: ends_at(b) - n })
+      end))
+
+-- Merge runs of free blocks, as free() does with its two neighbours.
+fn coalesce(blocks: List[Block]) -> List[Block]
+= match blocks
+    case [] then []
+    case [b] then [b]
+    case [a, b, ..rest] then
+      if a.free and b.free
+      then coalesce([a with { size: a.size + b.size }] ++ rest)
+      else [a] ++ coalesce([b] ++ rest)
+  end
+
+fn is_used_at(b: Block, addr: Int) -> Bool
+= b.addr == addr and not b.free
+
+-- free(addr): addr must be what malloc returned and not freed since.
+fn free(h: Heap, addr: Int) -> Heap
+  requires well_formed(h)
+  requires list.any(h.blocks, fn (b: Block) -> Bool = is_used_at(b, addr))
+  ensures well_formed(result)
+= h with {
+    blocks: coalesce(
+        list.map(h.blocks, fn (b: Block) -> Block = if is_used_at(b, addr)
+          then b with { free: true }
+          else b),
+      ),
+  }
+
+-- Replay a list of requests: n > 0 asks for n units, n <= 0 frees one live block.
+type Sim = { heap: Heap, live: List[Int], failed: Int }
+
+fn step(s: Sim, request: Int) -> Sim
+  requires well_formed(s.heap)
+  ensures well_formed(result.heap)
+= if request > 0
+  then
+    match malloc(s.heap, int.floor_mod(request, 40) + 1)
+      case Some(a) then s with { heap: a.heap, live: s.live ++ [a.addr] }
+      case None then s with { failed: s.failed + 1 }
+    end
+  else
+    match list.get(s.live, int.floor_mod(-request, int.max(list.length(s.live), 1)))
+      case None then s
+      case Some(addr) then s with {
+          heap: free(s.heap, addr),
+          live: list.filter(s.live, fn (x: Int) -> Bool = x != addr),
+        }
+    end
+
+fn replay(size: Int, requests: List[Int]) -> Sim
+= for r in requests fold s = Sim { heap: new_heap(size), live: [], failed: 0 } do
+    step(s, r)
+  end
+
+test "any sequence of requests keeps the heap well formed" forall (requests: List[Int])
+= well_formed(replay(256, requests).heap)
+
+test "freeing everything gives back one free block" forall (requests: List[Int])
+= do
+    let s = replay(256, requests)
+    let cleared = for addr in s.live fold h = s.heap do
+        free(h, addr)
+      end
+    cleared.blocks == [Block { addr: 0, size: 256, free: true }]
+  end
+
+fn main() -> Int
+  uses console
+= do
+    let s = replay(100, [30, 20, 10, -1, 15, -1, 50, 0, 0])
+    for b in s.heap.blocks do
+      let label = if b.free then "free" else "used"
+      console.write_line("{b.addr}..{ends_at(b)} {label}")
+    end
+    console.write_line("live: {list.length(s.live)}, failed requests: {s.failed}")
+    0
+  end

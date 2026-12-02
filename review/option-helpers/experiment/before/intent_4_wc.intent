@@ -1,0 +1,123 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+
+-- Which counts to show.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- One file argument and its counts, or None when it couldn't be read.
+type Entry = { name: Text, counts: Option[Counts] }
+
+fn is_flag(arg: Text) -> Bool
+  example is_flag("-l")
+  example not is_flag("-x")
+= arg == "-l" or arg == "-w" or arg == "-c"
+
+fn is_option(arg: Text) -> Bool
+  example is_option("-")
+  example not is_option("a.txt")
+= text.starts_with(arg, "-")
+
+fn is_unknown_option(arg: Text) -> Bool
+  example is_unknown_option("-x")
+  example not is_unknown_option("-w")
+= is_option(arg) and not is_flag(arg)
+
+-- No flags shows everything.
+fn choose(arguments: List[Text]) -> Show
+  example choose(["a"]) == Show { lines: true, words: true, bytes: true }
+  example choose(["-c", "a", "-l"]) == Show { lines: true, words: false, bytes: true }
+= do
+    let l = list.contains(arguments, "-l")
+    let w = list.contains(arguments, "-w")
+    let c = list.contains(arguments, "-c")
+    if l or w or c
+    then Show { lines: l, words: w, bytes: c }
+    else Show { lines: true, words: true, bytes: true }
+  end
+
+fn shown_count(s: Show) -> Int
+  ensures result >= 0 and result <= 3
+  example shown_count(Show { lines: true, words: false, bytes: true }) == 2
+= list.count([s.lines, s.words, s.bytes], fn (b: Bool) -> Bool = b)
+
+fn count_text(t: Text) -> Counts
+  example count_text("one two\nthree\n") == Counts { lines: 2, words: 3, bytes: 14 }
+  example count_text("") == Counts { lines: 0, words: 0, bytes: 0 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn cell(n: Int, column: Int) -> Text
+  example cell(7, 3) == "  7"
+= text.pad_left("{n}", column, " ")
+
+fn format_line(s: Show, c: Counts, column: Int, label: Text) -> Text
+  example format_line(Show { lines: true, words: false, bytes: true }, Counts { lines: 2, words: 3, bytes: 14 }, 2, "f") == " 2 14 f"
+= do
+    let l = if s.lines then [cell(c.lines, column)] else []
+    let w = if s.words then [cell(c.words, column)] else []
+    let b = if s.bytes then [cell(c.bytes, column)] else []
+    text.join(l ++ w ++ b ++ [label], " ")
+  end
+
+fn read_entry(path: Text) -> Entry
+  uses fs
+= match fs.read_text(path)
+    case Ok(contents) then Entry { name: path, counts: Some(count_text(contents)) }
+    case Err(_) then Entry { name: path, counts: None }
+  end
+
+fn totals(entries: List[Entry]) -> Counts
+= for e in entries fold sum = Counts { lines: 0, words: 0, bytes: 0 } do
+    match e.counts
+      case Some(c) then add(sum, c)
+      case None then sum
+    end
+  end
+
+fn column_width(s: Show, file_count: Int, all: Counts) -> Int
+  ensures result >= 1
+  example column_width(Show { lines: true, words: false, bytes: false }, 1, Counts { lines: 1, words: 1, bytes: 500 }) == 1
+  example column_width(Show { lines: true, words: true, bytes: false }, 1, Counts { lines: 1, words: 1, bytes: 500 }) == 3
+= if shown_count(s) == 1 and file_count == 1 then 1 else int.digit_count(all.bytes)
+
+fn report(s: Show, files: List[Text]) -> Int
+  uses console, fs
+= do
+    let entries = for path in files fold read = [] do
+        read ++ [read_entry(path)]
+      end
+    let all = totals(entries)
+    let column = column_width(s, list.length(files), all)
+    for entry in entries do
+      match entry.counts
+        case Some(c) then console.write_line(format_line(s, c, column, entry.name))
+        case None then console.error_line("wc: {entry.name}: No such file or directory")
+      end
+    end
+    if list.length(files) > 1 then console.write_line(format_line(s, all, column, "total")) else ()
+    if list.any(entries, fn (x: Entry) -> Bool = x.counts is None) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let arguments = env.args()
+    match list.find(arguments, is_unknown_option)
+      case Some(bad) then do
+          console.error_line("wc: unknown option '{bad}'")
+          2
+        end
+      case None then report(choose(arguments), list.filter(arguments, fn (a: Text) -> Bool = not is_option(a)))
+    end
+  end

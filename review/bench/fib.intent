@@ -1,0 +1,19 @@
+module fib
+use console
+use env
+use int
+use list
+use option
+
+fn fib(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 0
+= if n < 2 then n else fib(n - 1) + fib(n - 2)
+
+fn main() -> Int
+  uses console, env
+= do
+    let n = option.unwrap_or(int.parse(option.unwrap_or(list.first(env.args()), "30")), 30)
+    console.write_line("{fib(n)}")
+    0
+  end

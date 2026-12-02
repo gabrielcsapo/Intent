@@ -1,0 +1,17 @@
+-- rule: S17 a dict built by a fold is updated in place
+-- The fold's dict has one holder, so each put changes it in place. Copying it each step
+-- would copy 200,000 entries 200,000 times; in place the fold is quick and small.
+-- expect stdout: 200000 199999
+module s17_dict_fold_in_place
+use console
+use dict
+use option
+
+fn main() -> Unit
+  uses console
+= do
+    let d = for i in 0 ..< 200000 fold acc = dict.empty() do
+        dict.put(acc, i, i)
+      end
+    console.write_line("{dict.size(d)} {option.unwrap_or(dict.get(d, 199999), 0)}")
+  end

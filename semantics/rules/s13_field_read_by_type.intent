@@ -1,0 +1,20 @@
+-- rule: S13 every expression has one type before the program runs
+-- Two records have a field named n. 'b.n' reads B's, which is Text, in a function that
+-- promises Int. Before S13 the checker couldn't tell which record a field belonged to when
+-- two shared a name, so this failed only when run; now the field is found by b's type.
+-- expect check-error: this is Text, but 'get' promises Int
+module s13_field_read_by_type
+use console
+
+type A = { n: Int }
+type B = { n: Text }
+
+fn get(b: B) -> Int
+= b.n
+
+fn main() -> Unit
+  uses console
+= do
+    let b = B { n: "s" }
+    console.write_line("{get(b) + 1}")
+  end

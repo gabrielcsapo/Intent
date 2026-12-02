@@ -1,0 +1,23 @@
+-- rule: S13 every expression has one type before the program runs
+-- 'try' passes p's Err(Int) on as q's result, but q promises Result[Int, Text], so the
+-- caller would find an Int where it reads Text. Before S13 that failed only once a run
+-- took the Err path, as this one does.
+-- expect check-error: 'try' on Result[Int, Int] needs a function that returns Result[_, Int]
+module s13_try_keeps_the_error_type
+use console
+
+fn p(x: Int) -> Result[Int, Int]
+= if x > 0 then Ok(x) else Err(x)
+
+fn q(x: Int) -> Result[Int, Text]
+= do
+    let v = try p(x)
+    Ok(v)
+  end
+
+fn main() -> Unit
+  uses console
+= match q(0)
+    case Ok(_) then console.write_line("ok")
+    case Err(e) then console.write_line(e)
+  end

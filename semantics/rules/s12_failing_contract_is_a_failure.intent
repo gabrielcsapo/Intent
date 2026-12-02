@@ -1,0 +1,19 @@
+-- rule: S12 contracts are part of the meaning
+-- A requires that fails while it is worked out stops the program like a broken one,
+-- in every command: there is no mode that skips it and prints 1.
+-- expect stderr-has: division by zero
+-- expect test-exit: 1
+module s12_failing_contract_is_a_failure
+use console
+use int
+
+fn f(n: Int) -> Int
+  requires int.floor_div(10, n) > 0
+= n + 1
+
+test "f of zero"
+= f(0) == 1
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f(0)}")

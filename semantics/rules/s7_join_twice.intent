@@ -1,0 +1,15 @@
+-- rule: S7 a program ends when its tasks end
+-- Joining a task twice gives its result twice.
+-- expect stdout: 14
+module s7_join_twice
+use console
+use task
+
+fn main() -> Unit
+  uses console, task
+= do
+    let a = task.spawn(fn () -> Int = 7)
+    let x = task.join(a)
+    let y = task.join(a)
+    console.write_line("{x + y}")
+  end

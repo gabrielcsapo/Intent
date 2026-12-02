@@ -1,0 +1,9 @@
+module g13_example_wrong
+use console
+fn inc(x: Int) -> Int
+  example inc("a") == 2
+= x + 1
+
+fn main() -> Unit
+  uses console
+= console.write_line("{inc(1)}")

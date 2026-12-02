@@ -1,0 +1,32 @@
+-- rule: S11 a run can be recorded and replayed
+-- A replay takes every input from the recording and writes nothing outside: the
+-- harness replays this in an empty folder and checks the folder stays empty, and that
+-- the output is the recorded one byte for byte.
+-- expect stdout: wrote 11 bytes
+-- expect stdout: read back: hello again
+module s11_replay_touches_nothing
+use console
+use fs
+use text
+
+fn main() -> Int
+  uses console, fs
+= match fs.write_text("out.txt", "hello again")
+    case Err(why) then do
+        console.write_line("can't write: {why}")
+        1
+      end
+    case Ok(_) then do
+        console.write_line("wrote {text.byte_length("hello again")} bytes")
+        match fs.read_text("out.txt")
+          case Ok(t) then do
+              console.write_line("read back: {t}")
+              0
+            end
+          case Err(why) then do
+              console.write_line("can't read: {why}")
+              1
+            end
+        end
+      end
+  end

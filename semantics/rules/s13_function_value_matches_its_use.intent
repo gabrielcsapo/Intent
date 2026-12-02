@@ -1,0 +1,11 @@
+-- rule: S13 every expression has one type before the program runs
+-- list.map over a List[Int] takes a function from Int; this one takes Text. Before S13
+-- the mistake showed only when the lambda was first called.
+-- expect check-error: this is fn (Text) -> Int, but 'list.map' takes fn (Int) -> _ for 'f'
+module s13_function_value_matches_its_use
+use console
+use list
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.length(list.map([1, 2], fn (t: Text) -> Int = 1))}")

@@ -1,0 +1,9 @@
+module p05_text_plus
+use console
+
+fn f(x: Text) -> Int
+= x + 1
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f("a")}")

@@ -1,0 +1,6 @@
+module p24_unused_ok
+use console
+
+fn main() -> Unit
+  uses console
+= console.write_line("ok")

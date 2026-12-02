@@ -1,0 +1,123 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- wc [-l] [-w] [-c] FILE...: counts lines, words and bytes of each file.
+
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Opened = Read(name: Text, counts: Counts) | Missing(name: Text)
+
+fn is_flag(arg: Text) -> Bool
+  example is_flag("-l")
+  example not is_flag("-x")
+= arg == "-l" or arg == "-w" or arg == "-c"
+
+fn is_unknown(arg: Text) -> Bool
+  example is_unknown("-x")
+  example not is_unknown("-c")
+  example not is_unknown("a.txt")
+= text.starts_with(arg, "-") and not is_flag(arg)
+
+fn is_file(arg: Text) -> Bool
+= not text.starts_with(arg, "-")
+
+fn chosen(args: List[Text]) -> Show
+  example chosen(["a"]) == Show { lines: true, words: true, bytes: true }
+  example chosen(["-c", "a", "-l"]) == Show { lines: true, words: false, bytes: true }
+= do
+    let want_lines = list.contains(args, "-l")
+    let want_words = list.contains(args, "-w")
+    let want_bytes = list.contains(args, "-c")
+    if want_lines or want_words or want_bytes
+    then Show { lines: want_lines, words: want_words, bytes: want_bytes }
+    else Show { lines: true, words: true, bytes: true }
+  end
+
+fn shown_count(s: Show) -> Int
+  ensures result >= 1 and result <= 3
+= list.count([s.lines, s.words, s.bytes], fn (b: Bool) -> Bool = b)
+
+fn count_text(t: Text) -> Counts
+  example count_text("a b\n c\n") == Counts { lines: 2, words: 3, bytes: 7 }
+  example count_text("") == Counts { lines: 0, words: 0, bytes: 0 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn open_file(name: Text) -> Opened
+  uses fs
+= match fs.read_text(name)
+    case Ok(t) then Read(name, count_text(t))
+    case Err(_) then Missing(name)
+  end
+
+fn read_counts(results: List[Opened]) -> List[Counts]
+= for r in results fold found = [] do
+    match r
+      case Read(_, c) then found ++ [c]
+      case Missing(_) then found
+    end
+  end
+
+fn sum_counts(cs: List[Counts]) -> Counts
+  example sum_counts([]) == Counts { lines: 0, words: 0, bytes: 0 }
+= Counts {
+    lines: list.sum(list.map(cs, fn (c: Counts) -> Int = c.lines)),
+    words: list.sum(list.map(cs, fn (c: Counts) -> Int = c.words)),
+    bytes: list.sum(list.map(cs, fn (c: Counts) -> Int = c.bytes)),
+  }
+
+fn pad(n: Int, column_width: Int) -> Text
+= text.pad_left("{n}", column_width, " ")
+
+fn format_line(s: Show, c: Counts, column_width: Int, label: Text) -> Text
+  example format_line(Show { lines: true, words: false, bytes: true }, Counts { lines: 2, words: 3, bytes: 17 }, 3, "f") == "  2  17 f"
+= do
+    let shown_lines = if s.lines then [pad(c.lines, column_width)] else []
+    let shown_words = if s.words then [pad(c.words, column_width)] else []
+    let shown_bytes = if s.bytes then [pad(c.bytes, column_width)] else []
+    text.join(shown_lines ++ shown_words ++ shown_bytes ++ [label], " ")
+  end
+
+fn report(s: Show, r: Opened, column_width: Int) -> Unit
+  uses console
+= match r
+    case Read(name, c) then console.write_line(format_line(s, c, column_width, name))
+    case Missing(name) then console.error_line("wc: {name}: No such file or directory")
+  end
+
+fn run(args: List[Text]) -> Int
+  uses console, fs
+= do
+    let s = chosen(args)
+    let files = list.filter(args, is_file)
+    let results = for f in files fold opened = [] do
+        let o = open_file(f)
+        opened ++ [o]
+      end
+    let all_counts = sum_counts(read_counts(results))
+    let column_width = if shown_count(s) == 1 and list.length(files) == 1
+      then 1
+      else int.digit_count(all_counts.bytes)
+    for r in results do report(s, r, column_width) end
+    if list.length(files) > 1 then console.write_line(format_line(s, all_counts, column_width, "total")) else ()
+    if list.any(results, fn (r: Opened) -> Bool = r is Missing) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let args = env.args()
+    match list.find(args, is_unknown)
+      case Some(arg) then do
+          console.error_line("wc: unknown option '{arg}'")
+          2
+        end
+      case None then run(args)
+    end
+  end

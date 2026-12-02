@@ -1,0 +1,6 @@
+-- Naive Fibonacci, written the slow way on purpose.
+-- The graph shares repeated work, so it runs in linear time anyway.
+fn fib(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 0
+= if n < 2 then n else fib(n - 1) + fib(n - 2)

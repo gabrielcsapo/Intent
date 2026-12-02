@@ -1,0 +1,16 @@
+module p04b
+use console
+use option
+
+fn get_or(o: Option[Int], a: Int) -> Int
+= match o
+    case Some(v) then v
+    case None then a * a
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{get_or(Some(1), 4000000000)}")
+
+fn other(o: Option[Int]) -> Int
+= option.unwrap_or(o, 0)

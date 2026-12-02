@@ -1,0 +1,28 @@
+--- a/grammar/ref/main.c	2026-11-29 17:17:44.905742971 +0000
++++ b/grammar/ref/main.c	2026-11-29 17:17:44.918260325 +0000
+@@ -88,6 +88,14 @@
+       if (used && (!t || !t->loaded) && find_module_file(e)) { load_module(e, prog.file, 1); changed = 1; }
+     }
+   }
++  /* The modules whose laws name matches over the core types Option and Result are loaded
++     whether or not the program uses them, so a hand-written match hashes as the helper's call
++     in every program. A program still needs a 'use' line to call them. */
++  static const char *law_modules[] = {"option", "outcome"};
++  for (int i = 0; i < 2; i++) {
++    Module *t = find_module(in(law_modules[i]));
++    if ((!t || !t->loaded) && find_module_file(law_modules[i])) load_module(law_modules[i], prog.file, 1);
++  }
+   set_cur_file(prog.file); cur_module = NULL;
+   check_program(strict);
+   if (prog.errors) { fprintf(stderr, "%d error(s)\n", prog.errors); exit(1); }
+--- a/grammar/GRAMMAR.md	2026-11-29 17:21:36.820715374 +0000
++++ b/grammar/GRAMMAR.md	2026-11-29 17:21:36.839048261 +0000
+@@ -244,7 +244,7 @@
+ - `fn (x: T) -> U = f(x)` and `f`;
+ - code shaped like the right side of a law of a loaded module (section 4) and the law's left side, when that is the same program: a law's left side computes every argument, so a parameter that the right side uses only on some paths must be bound to code that can't fail, and none may have effects. With the standard modules, that makes one program of `option.unwrap_or(o, d)`, `option.map`, `option.and_then`, `option.ok_or`, `outcome.map` and `outcome.map_err` and the `match` each stands for, `list.par_map` and `list.map`, and `int.to_text(n)` or `bool.to_text(b)` and `"{n}"`, also inside a longer text. A law whose sides are two calls with the same parameters in the same places (`par_map(xs, f)` is `map(xs, f)`) also makes the two functions one when they are passed as values.
+ 
+-A call to a function from another module is hashed by that function's body, like a call inside the file, so renaming a module or a library function doesn't change a caller's hash. A call to a primitive is hashed by its module and name. A law needs its module loaded: a program that never uses `option` writes its `match` as a `match`, and that is hashed as one.
++A call to a function from another module is hashed by that function's body, like a call inside the file, so renaming a module or a library function doesn't change a caller's hash. A call to a primitive is hashed by its module and name. A law needs its module loaded: a program that never uses `list` writes its loop as a loop, and that is hashed as one. `option` and `outcome` are the exception: they are loaded for their laws in every program, so a two-case `match` over an `Option` or a `Result` hashes as the helper's call whether or not the program has a `use` line for them (it still needs one to call them).
+ 
+ Contracts and examples get a separate spec hash, so adding a test or tightening a contract doesn't invalidate cached results of the logic.
+ 

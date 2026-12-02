@@ -1,0 +1,10 @@
+module pe
+use console
+use list
+
+fn depth(n: Int) -> Int
+= if n == 0 then 0 else 1 + depth(n - 1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{depth(2000000)}")

@@ -1,0 +1,174 @@
+module wc
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+-- Lines are "\n" bytes, words are maximal runs of non-whitespace (the six
+-- whitespace bytes of text.words), bytes are the file's size.
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- Which counts to show, always in the order lines, words, bytes.
+type Selection = { lines: Bool, words: Bool, bytes: Bool }
+
+type Options = { selection: Selection, files: List[Text] }
+
+-- What reading one file gave.
+type Entry = Counted(name: Text, counts: Counts) | Unreadable(name: Text)
+
+const no_flags: Options = Options { selection: Selection { lines: false, words: false, bytes: false }, files: [] }
+
+const everything: Selection = Selection { lines: true, words: true, bytes: true }
+
+-- ---------- arguments ----------
+
+-- One argument: a known flag, an unknown option (Err), or a file name.
+fn add_arg(o: Options, arg: Text) -> Result[Options, Text]
+  example add_arg(no_flags, "-w") == Ok(no_flags with { selection: no_flags.selection with { words: true } })
+  example add_arg(no_flags, "a.txt") == Ok(no_flags with { files: ["a.txt"] })
+  example add_arg(no_flags, "-x") == Err("-x")
+  example add_arg(no_flags, "-") == Err("-")
+= match arg
+    case "-l" then Ok(o with { selection: o.selection with { lines: true } })
+    case "-w" then Ok(o with { selection: o.selection with { words: true } })
+    case "-c" then Ok(o with { selection: o.selection with { bytes: true } })
+    case _ then if text.starts_with(arg, "-") then Err(arg) else Ok(o with { files: o.files ++ [arg] })
+  end
+
+-- Flags may come anywhere, in any order, any number of times; the first unknown option wins.
+fn parse_args(args: List[Text], o: Options) -> Result[Options, Text]
+  example parse_args(["a", "-l", "b", "-l"], no_flags) == Ok(Options { selection: Selection { lines: true, words: false, bytes: false }, files: ["a", "b"] })
+  example parse_args(["a", "-q", "-z"], no_flags) == Err("-q")
+= match args
+    case [] then Ok(o)
+    case [arg, ..rest] then do
+        let next = try add_arg(o, arg)
+        parse_args(rest, next)
+      end
+  end
+
+-- With no flags, show everything.
+fn effective(s: Selection) -> Selection
+  ensures result.lines or result.words or result.bytes
+  example effective(no_flags.selection) == everything
+  example effective(Selection { lines: false, words: false, bytes: true }) == Selection { lines: false, words: false, bytes: true }
+= if s.lines or s.words or s.bytes then s else everything
+
+fn shown(s: Selection) -> Int
+  ensures result >= 0 and result <= 3
+  example shown(everything) == 3
+= list.count([s.lines, s.words, s.bytes], fn (b: Bool) -> Bool = b)
+
+-- ---------- counting ----------
+
+fn count(t: Text) -> Counts
+  ensures result.lines <= result.bytes and result.words <= result.bytes
+  example count("") == Counts { lines: 0, words: 0, bytes: 0 }
+  example count("hello world\n") == Counts { lines: 1, words: 2, bytes: 12 }
+  example count(" a\tb\r\nc\v\fd") == Counts { lines: 1, words: 4, bytes: 10 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+fn counts_of(entries: List[Entry]) -> List[Counts]
+= list.concat(list.map(entries, fn (e: Entry) -> List[Counts] = match e
+      case Counted(_, c) then [c]
+      case Unreadable(_) then []
+    end))
+
+fn total(entries: List[Entry]) -> Counts
+= for c in counts_of(entries) fold sum = zero do add(sum, c) end
+
+-- ---------- formatting ----------
+
+fn digits(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digits(0) == 1
+  example digits(9) == 1
+  example digits(10) == 2
+= text.byte_length(int.to_text(n))
+
+-- W is 1 for one count of one file, else the digits of the total byte size.
+fn column_width(counts_shown: Int, files_given: Int, total_bytes: Int) -> Int
+  requires total_bytes >= 0
+  ensures result >= 1
+  example column_width(1, 1, 12345) == 1
+  example column_width(3, 1, 12345) == 5
+  example column_width(1, 2, 0) == 1
+= if counts_shown == 1 and files_given == 1 then 1 else digits(total_bytes)
+
+fn format_line(c: Counts, s: Selection, width: Int, name: Text) -> Text
+  example format_line(Counts { lines: 1, words: 2, bytes: 12 }, everything, 2, "a") == " 1  2 12 a"
+  example format_line(Counts { lines: 1, words: 2, bytes: 12 }, Selection { lines: false, words: true, bytes: false }, 1, "a") == "2 a"
+= do
+    let values = list.concat([
+        if s.lines then [c.lines] else [],
+        if s.words then [c.words] else [],
+        if s.bytes then [c.bytes] else [],
+      ])
+    let columns = list.map(values, fn (n: Int) -> Text = text.pad_left(int.to_text(n), width, " "))
+    text.join(columns ++ [name], " ")
+  end
+
+-- ---------- program ----------
+
+fn read_entry(name: Text) -> Entry
+  uses fs
+= match fs.read_text(name)
+    case Ok(contents) then Counted(name, count(contents))
+    case Err(_) then Unreadable(name)
+  end
+
+fn report(o: Options) -> Int
+  uses console, fs
+= do
+    let selection = effective(o.selection)
+    let entries = for name in o.files fold acc = [] do acc ++ [read_entry(name)] end
+    let sum = total(entries)
+    let width = column_width(shown(selection), list.length(o.files), sum.bytes)
+    for e in entries do
+      match e
+        case Counted(name, c) then console.write_line(format_line(c, selection, width, name))
+        case Unreadable(name) then console.error_line("wc: {name}: No such file or directory")
+      end
+    end
+    if list.length(o.files) > 1 then console.write_line(format_line(sum, selection, width, "total")) else ()
+    if list.any(entries, fn (e: Entry) -> Bool = e is Unreadable) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args(), no_flags)
+    case Err(bad) then do
+        console.error_line("wc: unknown option '{bad}'")
+        2
+      end
+    case Ok(o) then report(o)
+  end
+
+-- ---------- tests ----------
+
+test "lines and bytes add up over concatenation" forall (a: Text, b: Text)
+= do
+    let whole = count(a ++ b)
+    let parts = add(count(a), count(b))
+    whole.lines == parts.lines and whole.bytes == parts.bytes
+  end
+
+test "words never grow when two texts are joined" forall (a: Text, b: Text)
+= count(a ++ b).words <= count(a).words + count(b).words
+
+test "files keep their order and flags do not count as files" forall (names: List[Text])
+= do
+    let files = list.filter(names, fn (n: Text) -> Bool = not text.starts_with(n, "-"))
+    parse_args(list.concat([["-c"], files, ["-l"]]), no_flags) == Ok(Options { selection: Selection { lines: true, words: false, bytes: true }, files: files })
+  end
+
+test "every count fits the column width" forall (t: Text)
+= do
+    let c = count(t)
+    let line = format_line(c, everything, column_width(3, 2, c.bytes), "f")
+    text.byte_length(line) == 3 * column_width(3, 2, c.bytes) + 3 + 1
+  end

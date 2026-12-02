@@ -1,0 +1,13 @@
+module p05
+use console
+use dict
+
+fn main() -> Unit
+  uses console
+= do
+    let big = dict.put(dict.empty(), "z", 1)
+    let small = dict.put(dict.empty(), "a", 1)
+    let d = dict.put(dict.put(dict.empty(), big, "big"), small, "small")
+    let again = dict.put(dict.empty(), "a", 1)
+    console.write_line("{dict.values(d) == ["small", "big"]} {dict.has(d, again)} {again == small}")
+  end

@@ -1,0 +1,12 @@
+module p12_option_match
+use console
+
+fn f(o: Option[Int]) -> Int
+= match o
+    case Some(v) then v
+    case None then "zero"
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f(None)}")

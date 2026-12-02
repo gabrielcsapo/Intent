@@ -1,0 +1,21 @@
+-- rule: S19 check works out the measures that are plain to see
+-- spin takes x off the front and puts it back, so its list doesn't get shorter, and
+-- count has no lower bound for n (count(-1) never reaches 0). Check works out no measure
+-- for either: it proves one or asks for one, and never guesses.
+-- expect check-error: 'spin' calls itself, so it must say why it finishes
+-- expect check-error: 'count' calls itself, so it must say why it finishes
+module s19_no_guessed_measure
+use console
+
+fn spin(xs: List[Int]) -> Int
+= match xs
+    case [] then 0
+    case [x, ..rest] then spin([x] ++ rest)
+  end
+
+fn count(n: Int) -> Int
+= if n == 0 then 0 else 1 + count(n - 1)
+
+fn main() -> Unit
+  uses console
+= console.write_line("{spin([1])} {count(2)}")

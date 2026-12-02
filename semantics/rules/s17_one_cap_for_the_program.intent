@@ -1,0 +1,35 @@
+-- rule: S17 all of a program's tasks share one 2 GB cap, counted at their turns
+-- Task a holds 1.2 GB of text at its event. Task b starts after that event, so it may hold
+-- the cap less a's 1.2 GB, and it fails at the same piece of its own text every run, though
+-- a has finished by then: what the others hold is taken at b's own events, in turn order.
+-- expect stdout: a holds 1200000000
+-- expect exit: 1
+-- expect stderr-has: out of memory in 'text.repeat': the program would hold
+-- expect stderr-has: a program may hold 2048 MB (rule S17)
+module s17_one_cap_for_the_program
+use console
+use list
+use task
+use text
+
+fn pieces(n: Int) -> List[Text]
+= list.map(0 ..< n, fn (i: Int) -> Text = text.repeat("x", 1000000))
+
+fn hold(name: Text) -> Int
+  uses console
+= do
+    let big = pieces(1200)
+    let n = list.sum(list.map(big, text.byte_length))
+    console.write_line("{name} holds {n}")
+    list.length(big)
+  end
+
+fn main() -> Unit
+  uses console, task
+= do
+    let a = task.spawn(fn () -> Int uses console = hold("a"))
+    let b = task.spawn(fn () -> Int uses console = hold("b"))
+    let x = task.join(a)
+    let y = task.join(b)
+    console.write_line("joined {x + y}")
+  end

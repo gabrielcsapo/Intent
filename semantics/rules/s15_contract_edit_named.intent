@@ -1,0 +1,25 @@
+-- rule: S15 a recording knows the contracts it ran under
+-- A recording keeps a hash of every contract the program can reach, beside its logic hash.
+-- Here the edit only tightens a 'requires', so the logic hash is the same, and the replay
+-- stops where the new contract fails and says that a contract changed, where before S15 it
+-- said nothing about why.
+-- expect stdout: 0
+-- expect stdout: 2
+-- expect stdout: 4
+-- expect stdout: 6
+-- expect replay-edit: n < 10 => n < 2
+-- expect replay-stdout: 0
+-- expect replay-stdout: 2
+-- expect replay-stderr-has: differs at event 3 of 5: the recording has main console.write_line "4", but the program has main fail (a contract has changed since it was recorded; the logic hasn't)
+module s15_contract_edit_named
+use console
+
+fn show(n: Int) -> Int
+  requires n < 10
+= n * 2
+
+fn main() -> Unit
+  uses console
+= for i in 0 ..< 4 do
+    console.write_line("{show(i)}")
+  end

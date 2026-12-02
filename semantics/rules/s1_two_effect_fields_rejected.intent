@@ -1,0 +1,22 @@
+-- rule: S1 one effect per expression
+-- Record fields and 'with' updates have no order either.
+-- expect check-error: both have effects inside one expression
+module s1_two_effect_fields_rejected
+use console
+
+type Pair = { left: Int, right: Int }
+
+fn tick(label: Text, n: Int) -> Int
+  uses console
+= do
+    console.write_line(label)
+    n
+  end
+
+fn main() -> Unit
+  uses console
+= do
+    let p = Pair { left: 0, right: 0 }
+    let q = p with { left: tick("left", 1), right: tick("right", 2) }
+    console.write_line("{q.left} {q.right}")
+  end

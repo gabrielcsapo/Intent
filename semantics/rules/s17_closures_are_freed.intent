@@ -1,0 +1,24 @@
+-- rule: S17 a closure is freed like any other value
+-- Each step makes 10 KB of text, a closure that reads it and a second closure that calls the
+-- first. Neither can hold itself, so both are freed at the end of the step. 300,000 steps
+-- would hold 3 GB if they weren't, more than a task may.
+-- expect stdout: 48000495000150000
+module s17_closures_are_freed
+use console
+use text
+
+fn step(i: Int) -> Int
+= do
+    let big = text.repeat("x", 10000)
+    let f = fn () -> Int = text.byte_length(big) + i
+    let g = fn () -> Int = f() + 1
+    g() * 1000000 + i
+  end
+
+fn spin(i: Int, acc: Int) -> Int
+  decreases i
+= if i == 0 then acc else spin(i - 1, acc + step(i))
+
+fn main() -> Unit
+  uses console
+= console.write_line("{spin(300000, 0)}")

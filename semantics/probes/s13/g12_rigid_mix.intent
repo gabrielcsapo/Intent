@@ -1,0 +1,8 @@
+module g12_rigid_mix
+use console
+fn pick[T, U](a: T, b: U) -> T
+= b
+
+fn main() -> Unit
+  uses console
+= console.write_line("{pick(1, 2)}")

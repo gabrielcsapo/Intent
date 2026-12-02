@@ -1,0 +1,28 @@
+-- rule: S17 changing a value in place is never visible
+-- dict.put and '++' change their input in place only when nothing else holds it. Here
+-- something else does each time (a name read later, a closure, a list), so every old value
+-- reads the same afterwards.
+-- expect stdout: 1 2 1 2
+-- expect stdout: ab abc
+-- expect stdout: 1 1
+module s17_in_place_is_invisible
+use console
+use dict
+use list
+use option
+
+fn main() -> Unit
+  uses console
+= do
+    let a = dict.put(dict.empty(), "k", 1)
+    let b = dict.put(a, "k", 2)
+    let seen = fn () -> Int = option.unwrap_or(dict.get(a, "k"), 0)
+    let c = dict.put(a, "j", 3)
+    console.write_line("{option.unwrap_or(dict.get(a, "k"), 0)} {option.unwrap_or(dict.get(b, "k"), 0)} {seen()} {dict.size(c)}")
+    let t = "a" ++ "b"
+    let u = t ++ "c"
+    console.write_line("{t} {u}")
+    let held = [a]
+    let d = dict.put(a, "k", 9)
+    console.write_line("{dict.size(a)} {option.unwrap_or(dict.get(option.unwrap_or(list.first(held), d), "k"), 0)}")
+  end

@@ -1,0 +1,19 @@
+-- rule: S7 a program ends when its tasks end
+-- A task nobody joins still runs to the end before the program exits.
+-- expect stdout: started
+-- expect stdout: task done
+-- expect exit: 0
+module s7_task_joined_at_exit
+use console
+use task
+
+fn main() -> Unit
+  uses console, task
+= do
+    console.write_line("started")
+    let _ = task.spawn(fn () -> Int uses console = do
+        console.write_line("task done")
+        1
+      end)
+    ()
+  end

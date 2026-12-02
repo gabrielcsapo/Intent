@@ -1,0 +1,34 @@
+-- rule: S12 contracts are part of the meaning
+-- odd's ensures is wrong for a list of 3. odd([1, 2, 3]) ends in a last-step call to
+-- even, so its ensures waits for that result, and is checked on it as if each call had
+-- returned. (Calls between even and odd check nothing: they are one recursion group.)
+-- expect stdout: true
+-- expect stderr-has: ensures 'odd' broken: ensures list.length(xs) != 3 or not result
+-- expect stderr-has: xs = [1, 2, 3]
+module s12_waiting_ensures_still_checked
+use console
+use int
+use list
+
+fn even(xs: List[Int]) -> Bool
+  ensures result == (int.floor_mod(list.length(xs), 2) == 0)
+  decreases list.length(xs)
+= match xs
+    case [] then true
+    case [_, ..rest] then odd(rest)
+  end
+
+fn odd(xs: List[Int]) -> Bool
+  ensures list.length(xs) != 3 or not result
+  decreases list.length(xs)
+= match xs
+    case [] then false
+    case [_, ..rest] then even(rest)
+  end
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{even([1, 2])}")
+    console.write_line("{odd([1, 2, 3])}")
+  end

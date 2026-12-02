@@ -1,0 +1,174 @@
+module wc
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+-- Lines are "\n" bytes, words are maximal runs of non-whitespace bytes, and
+-- bytes is the file size. Everything but reading files and printing is pure,
+-- so the output for any set of files can be checked without touching a disk.
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- Which counts to show, and the file names, in argument order.
+type Args = { lines: Bool, words: Bool, bytes: Bool, files: List[Text] }
+
+type FileResult = Read(name: Text, counts: Counts) | Missing(name: Text)
+
+type Scan = { words: Int, in_word: Bool }
+
+-- Space, tab, \n, vertical tab, form feed, \r.
+fn is_space(b: Int) -> Bool
+  example is_space(32) == true
+  example is_space(11) == true
+  example is_space(65) == false
+= b == 32 or (b >= 9 and b <= 13)
+
+fn count_words(t: Text) -> Int
+  ensures result >= 0
+  example count_words("") == 0
+  example count_words("  one two\tthree\n") == 3
+  example count_words("a\r\nb") == 2
+= do
+    let scan = for b in text.bytes(t) fold s = Scan { words: 0, in_word: false } do
+      if is_space(b)
+      then s with { in_word: false }
+      else if s.in_word then s else Scan { words: s.words + 1, in_word: true }
+    end
+    scan.words
+  end
+
+fn counts_of(t: Text) -> Counts
+  ensures result.bytes == text.byte_length(t)
+  example counts_of("hello world\nbye\n") == Counts { lines: 2, words: 3, bytes: 16 }
+= Counts { lines: text.count(t, "\n"), words: count_words(t), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+const no_args: Args = Args { lines: false, words: false, bytes: false, files: [] }
+
+-- Flags may come anywhere; the first argument that starts with "-" and is not a flag is the error.
+fn parse_args(args: List[Text]) -> Result[Args, Text]
+  example parse_args(["-l", "a", "-c", "b"]) == Ok(Args { lines: true, words: false, bytes: true, files: ["a", "b"] })
+  example parse_args(["a", "-x", "-y"]) == Err("-x")
+  example parse_args(["-lw"]) == Err("-lw")
+= match args
+    case [] then Ok(no_args)
+    case [arg, ..rest] then
+      if arg == "-l" or arg == "-w" or arg == "-c" or not text.starts_with(arg, "-")
+      then do
+          let parsed = try parse_args(rest)
+          match arg
+            case "-l" then Ok(parsed with { lines: true })
+            case "-w" then Ok(parsed with { words: true })
+            case "-c" then Ok(parsed with { bytes: true })
+            case _ then Ok(parsed with { files: [arg] ++ parsed.files })
+          end
+        end
+      else Err(arg)
+  end
+
+-- No flags means all three counts.
+fn with_defaults(a: Args) -> Args
+  ensures result.lines or result.words or result.bytes
+= if a.lines or a.words or a.bytes then a else a with { lines: true, words: true, bytes: true }
+
+-- The chosen counts, always in the order lines, words, bytes.
+fn shown(a: Args, c: Counts) -> List[Int]
+  example shown(no_args with { words: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 3 }) == [2, 3]
+= list.concat([
+    if a.lines then [c.lines] else [],
+    if a.words then [c.words] else [],
+    if a.bytes then [c.bytes] else [],
+  ])
+
+fn digit_count(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digit_count(0) == 1
+  example digit_count(9) == 1
+  example digit_count(10) == 2
+= text.byte_length(int.to_text(n))
+
+fn read_counts(r: FileResult) -> Counts
+= match r
+    case Read(_, c) then c
+    case Missing(_) then Counts { lines: 0, words: 0, bytes: 0 }
+  end
+
+fn total(results: List[FileResult]) -> Counts
+= for r in results fold acc = Counts { lines: 0, words: 0, bytes: 0 } do add(acc, read_counts(r)) end
+
+-- 1 for one count of one file; otherwise the digits of the total byte size of the files that were read.
+fn width(a: Args, results: List[FileResult]) -> Int
+  ensures result >= 1
+= if list.length(shown(a, total(results))) == 1 and list.length(results) == 1
+  then 1
+  else digit_count(total(results).bytes)
+
+fn format_line(a: Args, c: Counts, w: Int, name: Text) -> Text
+  requires w >= 1
+  example format_line(no_args with { lines: true, words: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 13 }, 2, "f") == " 1  2 13 f"
+= text.join(list.map(shown(a, c), fn (n: Int) -> Text = text.pad_left(int.to_text(n), w, " ")) ++ [name], " ")
+
+fn result_line(a: Args, w: Int, r: FileResult) -> Text
+= match r
+    case Read(name, c) then format_line(a, c, w, name)
+    case Missing(name) then "wc: {name}: No such file or directory"
+  end
+
+-- Every line wc prints, given the parsed arguments (with defaults) and what reading each file gave.
+fn report(a: Args, results: List[FileResult]) -> List[Text]
+  requires a.lines or a.words or a.bytes
+= do
+    let w = width(a, results)
+    let lines = list.map(results, fn (r: FileResult) -> Text = result_line(a, w, r))
+    if list.length(results) > 1 then lines ++ [format_line(a, total(results), w, "total")] else lines
+  end
+
+fn exit_code(results: List[FileResult]) -> Int
+  example exit_code([]) == 0
+  example exit_code([Missing("x")]) == 1
+= if list.any(results, fn (r: FileResult) -> Bool = r is Missing) then 1 else 0
+
+fn read_file(name: Text) -> FileResult
+  uses fs
+= match fs.read_text(name)
+    case Ok(t) then Read(name, counts_of(t))
+    case Err(_) then Missing(name)
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args())
+    case Err(arg) then do
+        console.write_line("wc: unknown option '{arg}'")
+        2
+      end
+    case Ok(parsed) then do
+        let a = with_defaults(parsed)
+        let results = for name in a.files fold acc = [] do acc ++ [read_file(name)] end
+        for line in report(a, results) do console.write_line(line) end
+        exit_code(results)
+      end
+  end
+
+const all_counts: Args = no_args with { lines: true, words: true, bytes: true }
+
+test "one count of one file has width 1"
+= report(no_args with { lines: true }, [Read("f", Counts { lines: 12, words: 40, bytes: 300 })]) == ["12 f"]
+
+test "width comes from the total bytes of the files that were read"
+= report(all_counts, [Read("a", Counts { lines: 1, words: 2, bytes: 3 }), Missing("b"), Read("c", Counts { lines: 0, words: 0, bytes: 97 })])
+    == ["  1   2   3 a", "wc: b: No such file or directory", "  0   0  97 c", "  1   2 100 total"]
+
+test "a missing single file prints only the error"
+= report(all_counts, [Missing("nope")]) == ["wc: nope: No such file or directory"]
+
+test "words never exceed bytes" forall (t: Text)
+= count_words(t) <= text.byte_length(t)
+
+test "counts add up over concatenation of lines" forall (a: Text, b: Text)
+= counts_of(a ++ "\n" ++ b).lines == counts_of(a).lines + counts_of(b).lines + 1
+
+test "flags commute" forall (files: List[Text])
+  requires list.all(files, fn (f: Text) -> Bool = not text.starts_with(f, "-"))
+= parse_args(["-w"] ++ files ++ ["-l"]) == parse_args(["-l", "-w"] ++ files)

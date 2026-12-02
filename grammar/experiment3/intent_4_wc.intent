@@ -1,0 +1,157 @@
+module wc
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+-- Every file is read before anything is printed, because the column width
+-- depends on the total byte size of all the files that could be read.
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- Which counts to show; always printed in the order lines, words, bytes.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Args = { show: Show, files: List[Text] }
+
+type FileResult = Counted(name: Text, counts: Counts) | Unreadable(name: Text)
+
+const no_counts: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+fn is_flag(arg: Text) -> Bool
+  example is_flag("-l") == true
+  example is_flag("-x") == false
+= arg == "-l" or arg == "-w" or arg == "-c"
+
+fn is_unknown_option(arg: Text) -> Bool
+  example is_unknown_option("-x") == true
+  example is_unknown_option("-") == true
+  example is_unknown_option("-w") == false
+  example is_unknown_option("notes.txt") == false
+= text.starts_with(arg, "-") and not is_flag(arg)
+
+-- Err holds the first unknown option.
+fn parse_args(args: List[Text]) -> Result[Args, Text]
+  ensures match result
+      case Ok(a) then a.show.lines or a.show.words or a.show.bytes
+      case Err(bad) then is_unknown_option(bad)
+    end
+  example parse_args(["a.txt"]) == Ok(Args { show: Show { lines: true, words: true, bytes: true }, files: ["a.txt"] })
+  example parse_args(["-c", "a.txt", "-l", "-c", "b.txt"]) == Ok(Args { show: Show { lines: true, words: false, bytes: true }, files: ["a.txt", "b.txt"] })
+  example parse_args(["a.txt", "-lw"]) == Err("-lw")
+= match list.find(args, is_unknown_option)
+    case Some(bad) then Err(bad)
+    case None then do
+        let lines = list.contains(args, "-l")
+        let words = list.contains(args, "-w")
+        let bytes = list.contains(args, "-c")
+        let any = lines or words or bytes
+        let show = if any
+          then Show { lines: lines, words: words, bytes: bytes }
+          else Show { lines: true, words: true, bytes: true }
+        Ok(Args { show: show, files: list.filter(args, fn (a: Text) -> Bool = not is_flag(a)) })
+      end
+  end
+
+fn count(t: Text) -> Counts
+  ensures result.bytes == text.byte_length(t)
+  ensures result.lines <= result.bytes and result.words <= result.bytes
+  example count("") == no_counts
+  example count("hello world\n") == Counts { lines: 1, words: 2, bytes: 12 }
+  example count(" a\tb\r\n\v\fc") == Counts { lines: 1, words: 3, bytes: 9 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn chosen(show: Show, c: Counts) -> List[Int]
+  example chosen(Show { lines: false, words: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 3 }) == [2, 3]
+= (if show.lines then [c.lines] else [])
+    ++ (if show.words then [c.words] else [])
+    ++ (if show.bytes then [c.bytes] else [])
+
+fn shown_count(show: Show) -> Int
+= list.length(chosen(show, no_counts))
+
+fn digits(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digits(0) == 1
+  example digits(9) == 1
+  example digits(10) == 2
+= text.byte_length(int.to_text(n))
+
+fn width(show: Show, file_count: Int, total_bytes: Int) -> Int
+  requires total_bytes >= 0
+  ensures result >= 1
+  example width(Show { lines: true, words: false, bytes: false }, 1, 12345) == 1
+  example width(Show { lines: true, words: true, bytes: false }, 1, 12345) == 5
+  example width(Show { lines: true, words: false, bytes: false }, 2, 12345) == 5
+= if shown_count(show) == 1 and file_count == 1 then 1 else digits(total_bytes)
+
+fn format_line(show: Show, c: Counts, w: Int, name: Text) -> Text
+  requires w >= 1
+  example format_line(Show { lines: true, words: true, bytes: true }, Counts { lines: 1, words: 2, bytes: 12 }, 3, "a.txt") == "  1   2  12 a.txt"
+  example format_line(Show { lines: false, words: false, bytes: true }, Counts { lines: 1, words: 2, bytes: 12 }, 1, "a.txt") == "12 a.txt"
+= do
+    let cells = list.map(chosen(show, c), fn (n: Int) -> Text = text.pad_left(int.to_text(n), w, " "))
+    "{text.join(cells, " ")} {name}"
+  end
+
+fn read_file(name: Text) -> FileResult
+  uses fs
+= match fs.read_text(name)
+    case Ok(contents) then Counted(name, count(contents))
+    case Err(_) then Unreadable(name)
+  end
+
+fn counts_of(r: FileResult) -> Counts
+= match r
+    case Counted(_, c) then c
+    case Unreadable(_) then no_counts
+  end
+
+fn total(results: List[FileResult]) -> Counts
+= for r in results fold acc = no_counts do add(acc, counts_of(r)) end
+
+fn report(show: Show, w: Int, r: FileResult) -> Unit
+  uses console
+  requires w >= 1
+= match r
+    case Counted(name, c) then console.write_line(format_line(show, c, w, name))
+    case Unreadable(name) then console.error_line("wc: {name}: No such file or directory")
+  end
+
+fn run(a: Args) -> Int
+  uses console, fs
+= do
+    let results = for f in a.files fold acc = [] do acc ++ [read_file(f)] end
+    let sum = total(results)
+    let w = width(a.show, list.length(a.files), sum.bytes)
+    for r in results do report(a.show, w, r) end
+    if list.length(a.files) > 1 then console.write_line(format_line(a.show, sum, w, "total")) else ()
+    if list.any(results, fn (r: FileResult) -> Bool = r is Unreadable) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args())
+    case Err(bad) then do
+        console.error_line("wc: unknown option '{bad}'")
+        2
+      end
+    case Ok(a) then run(a)
+  end
+
+test "words agree with a split on spaces when there is no other whitespace" forall (ws: List[Text])
+  requires list.all(ws, fn (w: Text) -> Bool = text.words(w) == [w])
+= count(text.join(ws, " ")).words == list.length(ws)
+
+test "lines count the newline bytes" forall (n: Int)
+  requires n >= 0 and n <= 200
+= count(text.repeat("x\n", n)) == Counts { lines: n, words: n, bytes: 2 * n }
+
+test "the total adds up every readable file"
+= total([Counted("a", Counts { lines: 1, words: 2, bytes: 3 }), Unreadable("b"), Counted("c", Counts { lines: 4, words: 5, bytes: 6 })])
+    == Counts { lines: 5, words: 7, bytes: 9 }
+
+test "padding keeps every cell at the width" forall (n: Int)
+  requires n >= 0 and n <= 100000
+= text.byte_length(format_line(Show { lines: true, words: false, bytes: false }, Counts { lines: n, words: 0, bytes: 0 }, 6, "f")) == 8

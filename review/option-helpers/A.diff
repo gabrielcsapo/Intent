@@ -1,0 +1,111 @@
+--- a/grammar/ref/builtins.c	2026-11-29 17:11:45.030139021 +0000
++++ b/grammar/ref/builtins.c	2026-11-29 17:22:38.396379430 +0000
+@@ -563,6 +563,10 @@
+ static Value law_even(Value *a, Node *at) { return v_bool(as_num(A(0)) % 2 == 0); }
+ static Value law_zero(Value *a, Node *at) { return v_bool(as_num(A(0)) == 0); }
+ static Value law_show(Value *a, Node *at) { char *s = val_str(A(0)); Value r = v_cstr(s); free(s); return r; }
++/* for a fn parameter whose result is an Option, like option.and_then's */
++static Value law_some_succ(Value *a, Node *at) { int64_t x = as_num(A(0)); return v_some(v_int(x == INT64_MAX ? 0 : x + 1)); }
++static Value law_some_if_even(Value *a, Node *at) { int64_t x = as_num(A(0)); return x % 2 == 0 ? v_some(v_int(x)) : v_none(); }
++static Value law_nothing(Value *a, Node *at) { return v_none(); }
+ 
+ #define B(m, n, ar, ef, ret, ho) { #m, #n, ar, ef, m##_##n, ret, ho }
+ Builtin builtins[] = {
+@@ -600,6 +604,7 @@
+   B(task, spawn, 1, EF_TASK, "Task", 1), B(task, join, 1, EF_TASK, NULL, 0),
+   B(law, half, 1, 0, "Int", 0), B(law, negate, 1, 0, "Int", 0), B(law, succ, 1, 0, "Int", 0), B(law, seven, 1, 0, "Int", 0),
+   B(law, positive, 1, 0, "Bool", 0), B(law, even, 1, 0, "Bool", 0), B(law, zero, 1, 0, "Bool", 0), B(law, show, 1, 0, "Text", 0),
++  B(law, some_succ, 1, 0, "Option", 0), B(law, some_if_even, 1, 0, "Option", 0), B(law, nothing, 1, 0, "Option", 0),
+ };
+ int nbuiltins = sizeof builtins / sizeof builtins[0];
+ 
+--- a/grammar/ref/eval.c	2026-11-29 17:11:45.030227883 +0000
++++ b/grammar/ref/eval.c	2026-11-29 17:15:47.825189924 +0000
+@@ -248,9 +248,10 @@
+   case V_FN: {
+     /* the functions 'test' passes to a law's fn parameters say what they do */
+     static const char *law_fns[][2] = {{"half", "x / 2 rounded down"}, {"negate", "-x"}, {"succ", "x + 1"}, {"seven", "7"},
+-      {"positive", "x > 0"}, {"even", "x is even"}, {"zero", "x == 0"}, {"show", "x as text"}};
++      {"positive", "x > 0"}, {"even", "x is even"}, {"zero", "x == 0"}, {"show", "x as text"},
++      {"some_succ", "Some(x + 1)"}, {"some_if_even", "Some(x) if x is even, else None"}, {"nothing", "None"}};
+     if (v.c->bi >= 0 && !strcmp(builtins[v.c->bi].module, "law"))
+-      for (int i = 0; i < 8; i++) if (!strcmp(builtins[v.c->bi].name, law_fns[i][0])) { fprintf(f, "fn (x) = %s", law_fns[i][1]); return; }
++      for (int i = 0; i < 11; i++) if (!strcmp(builtins[v.c->bi].name, law_fns[i][0])) { fprintf(f, "fn (x) = %s", law_fns[i][1]); return; }
+     fputs("<function>", f); break;
+   }
+   case V_HANDLE: fprintf(f, "<%s>", v.h->kind == 1 ? "listener" : v.h->kind == 2 ? "connection" : "task"); break;
+--- a/grammar/ref/main.c	2026-11-29 17:11:45.030654598 +0000
++++ b/grammar/ref/main.c	2026-11-29 17:17:44.905742971 +0000
+@@ -130,9 +130,11 @@
+ 
+ /* a function for a law's fn parameter, picked by its result type */
+ static Value gen_fn(Type *t, int trial) {
+-  static const char *ints[] = {"half", "negate", "succ", "seven"}, *bools[] = {"positive", "even", "zero"};
++  static const char *ints[] = {"half", "negate", "succ", "seven"}, *bools[] = {"positive", "even", "zero"},
++    *options[] = {"some_succ", "some_if_even", "nothing"};
+   const char *r = t->ret && t->ret->kind == TY_NAMED ? t->ret->name : NULL;
+-  const char *pick = r == in("Bool") ? bools[(unsigned)trial % 3] : r == in("Text") ? "show" : ints[(unsigned)trial % 4];
++  const char *pick = r == in("Bool") ? bools[(unsigned)trial % 3] : r == in("Text") ? "show"
++                   : r == in("Option") ? options[(unsigned)trial % 3] : ints[(unsigned)trial % 4];
+   return fn_builtin_value(find_builtin("law", pick));
+ }
+ 
+--- a/grammar/ref/lib/option.intent	2026-11-29 17:21:23.972134169 +0000
++++ b/grammar/ref/lib/option.intent	2026-11-29 17:14:03.880171787 +0000
+@@ -52,9 +52,11 @@
+     case None then None
+   end)
+ 
+--- and_then's law, that the match giving f(x) for Some(x) and None for None is
+--- and_then(o, f), waits for the property runner to pass functions that return an
+--- Option (review/option-helpers/A.diff); until then 'test' can't check it.
++law and_then_match[T, U](o: Option[T], f: fn(T) -> Option[U])
++= and_then(o, f) == (match o
++    case Some(x) then f(x)
++    case None then None
++  end)
+ 
+ law ok_or_match[T, E](o: Option[T], error: E)
+ = ok_or(o, error) == (match o
+--- a/grammar/GRAMMAR.md	2026-11-29 17:18:15.551081726 +0000
++++ b/grammar/GRAMMAR.md	2026-11-29 17:18:15.564035219 +0000
+@@ -33,7 +33,7 @@
+ ```
+ 
+ - One module per file, named on the first line. Module `net.http` is the file `net/http.intent`, found next to the program first and then in the library directory (`$INTENT_LIB`, or `lib/` beside the tool).
+-- The standard modules (`int`, `bool`, `option`, `text`, `list`, `dict`, `console`, `fs`, `env`, `clock`, `net`, `task`, `ffi`) are ordinary modules in the library directory. Nothing is special about them except that the tool ships them.
++- The standard modules (`int`, `bool`, `option`, `outcome`, `text`, `list`, `dict`, `console`, `fs`, `env`, `clock`, `net`, `task`, `ffi`) are ordinary modules in the library directory. Nothing is special about them except that the tool ships them.
+ - Everything from another module is used qualified, and only through a `use` line: `use list` then `list.map(xs, f)`, never a bare `map`. Types and constructors too: `use net` then `conn: net.Conn`, `use text` then `case text.Less` and `text.Split { before: a, after: b }`. Every top-level type, constructor, function, constant and extern is exported; there is no private marker, so a reader never has to ask whether something is reachable.
+ - `use` lines are sorted, each module is listed once, and every one is used. `as` is only for two modules whose last names are the same: `use net.http as http_server` beside `use web.http`.
+ - Inside a module, its own items are named bare. A bare type or constructor name is the module's own, or else one of the prelude's (`Option`, `Some`, `None`, `Result`, `Ok`, `Err`), so two modules can each have a `Split` or a `Less` and a reader always knows which one is meant. No module may declare a prelude name. A local name may not equal a module name or a top-level name (rule 11), so `list.length` and `count` each mean one thing.
+@@ -205,10 +205,10 @@
+ 
+ The members, their types, what each one means and examples of each are in the module files in the library directory, and `intent-ref test lib/text.intent` checks those examples and laws. This section only records what the core relies on and what is still built in.
+ 
+-- Written in Intent: `int.max`, `int.min`, `int.abs`, `bool.to_text`, `option.unwrap_or`, `list.first`, `list.last`, `list.filter`, `list.count`, `list.any`, `list.all`, `list.find`, `list.contains`, `list.sum`, `list.concat`, `text.is_whitespace`, `text.starts_with`, `text.ends_with`, `text.strip_prefix`, `text.contains`, `text.trim`, `text.repeat`, `text.pad_left`. The rest are primitives, because they are loops over bytes or buffers that the reference interpreter runs far faster in C. Which is which can change without changing any program.
++- Written in Intent: `int.max`, `int.min`, `int.abs`, `bool.to_text`, `option.unwrap_or`, `option.map`, `option.and_then`, `option.ok_or`, `outcome.map`, `outcome.map_err`, `list.first`, `list.last`, `list.filter`, `list.count`, `list.any`, `list.all`, `list.find`, `list.contains`, `list.sum`, `list.concat`, `text.is_whitespace`, `text.starts_with`, `text.ends_with`, `text.strip_prefix`, `text.contains`, `text.trim`, `text.repeat`, `text.pad_left`. The rest are primitives, because they are loops over bytes or buffers that the reference interpreter runs far faster in C. Which is which can change without changing any program.
+ - Whitespace is defined once, by `text.is_whitespace`: space, tab, `\n`, `\v`, `\f` and `\r`. `text.trim` uses it, and the primitive `text.words` splits on the same six bytes.
+ - `==` and `!=` compare any two values of the same type by structure (records, variants, lists, dicts, `Option`, `Result`). That is core. Functions and handles have no equality or order that doesn't depend on memory, so comparing or sorting them, or using them as dict keys, is a runtime error.
+-- Laws of the standard modules, each in its module's file and checked by its tests: `list` states that a fold appending `f(x)` is `map(xs, f)`, one appending `x` under `keep(x)` is `filter(xs, keep)`, one counting under `matches(x)` is `count(xs, matches)`, one adding `x` is `sum(xs)`, one adding `f(x)` is `sum(map(xs, f))`, and that `par_map(xs, f)` is `map(xs, f)`. `option` states that `match o case Some(v) then v case None then fallback end` is `unwrap_or(o, fallback)`. `int` and `bool` state that `to_text(n)` is `"{n}"`. The checker and the hash know none of these by name.
++- Laws of the standard modules, each in its module's file and checked by its tests: `list` states that a fold appending `f(x)` is `map(xs, f)`, one appending `x` under `keep(x)` is `filter(xs, keep)`, one counting under `matches(x)` is `count(xs, matches)`, one adding `x` is `sum(xs)`, one adding `f(x)` is `sum(map(xs, f))`, and that `par_map(xs, f)` is `map(xs, f)`. `option` states that `match o case Some(v) then v case None then fallback end` is `unwrap_or(o, fallback)`, that one giving `Some(f(x))` for `Some(x)` and `None` for `None` is `map(o, f)`, one giving `f(x)` for `Some(x)` and `None` for `None` is `and_then(o, f)`, and one giving `Ok(x)` for `Some(x)` and `Err(error)` for `None` is `ok_or(o, error)`. `outcome` states that a match giving `Ok(f(x))` for `Ok(x)` and `Err(e)` for `Err(e)` is `map(r, f)`, and one giving `Ok(x)` for `Ok(x)` and `Err(f(e))` for `Err(e)` is `map_err(r, f)`. The helpers for `Result` are in a module called `outcome` because `result` already names the return value inside `ensures`, so `result.map` would have two readings there. `int` and `bool` state that `to_text(n)` is `"{n}"`. The checker and the hash know none of these by name.
+ - Types the standard modules declare: `dict.Dict[K, V]`, `net.Listener`, `net.Conn` and `task.Task[T]` are opaque (section 3); `text.Order` and `text.Split` are a variant and a record, declared in `lib/text.intent` beside `compare` and `split_once`, which return them. Nothing is built in but the core types and the prelude.
+ 
+ A program starts at `fn main() -> Int` or `fn main() -> Unit`, with the effects it needs; the `Int` is the exit code, 0 to 255 (anything else is an error, since systems keep only the low byte), and `Unit` exits 0.
+@@ -218,7 +218,7 @@
+ Conventions every program follows, so that two programs that do the same thing look the same:
+ 
+ - Errors and usage messages go to standard error with `console.error_line`, and the program then exits with a non-zero code from `fn main() -> Int`. Normal output goes to standard output with `console.write_line` or `console.write`.
+-- A law's left side is the spelling to write. `"{n}"` is the left side of `int`'s law, so a number as text is always a hole, `"{n}"` or `"{n} bytes"`, also as an argument (`text.pad_left("{n}", width, " ")`), and `int.to_text` is only for passing as a function value, `list.map(counts, int.to_text)`. Likewise `list.filter(xs, keep)`, not the loop it stands for.
++- A law's left side is the spelling to write. `"{n}"` is the left side of `int`'s law, so a number as text is always a hole, `"{n}"` or `"{n} bytes"`, also as an argument (`text.pad_left("{n}", width, " ")`), and `int.to_text` is only for passing as a function value, `list.map(counts, int.to_text)`. Likewise `list.filter(xs, keep)`, not the loop it stands for, and `option.map(o, fn (x: T) -> U = ...)`, `option.and_then`, `option.ok_or`, `outcome.map` and `outcome.map_err`, not the two-case `match` each stands for. A `match` whose cases do more than one of these is still a `match`.
+ - The width of a number, for lining up a column, is `int.digit_count(n)` (it does not count a `-`), not `text.byte_length("{n}")`.
+ - Searching a buffer that grows, like a socket read, is `text.find_from(buffer, "\r\n\r\n", start)`, with `start` where the last search stopped, so each read searches only the new bytes. `text.find(t, part)` is the search from the beginning.
+ 
+@@ -242,7 +242,7 @@
+ - the order of record fields and of cases over distinct constructors;
+ - a text literal inside a hole and the same literal bound with `let` first;
+ - `fn (x: T) -> U = f(x)` and `f`;
+-- code shaped like the right side of a law of a loaded module (section 4) and the law's left side, when that is the same program: a law's left side computes every argument, so a parameter that the right side uses only on some paths must be bound to code that can't fail, and none may have effects. With the standard modules, that makes one program of `option.unwrap_or(o, d)` and the `match` it stands for, `list.par_map` and `list.map`, and `int.to_text(n)` or `bool.to_text(b)` and `"{n}"`, also inside a longer text. A law whose sides are two calls with the same parameters in the same places (`par_map(xs, f)` is `map(xs, f)`) also makes the two functions one when they are passed as values.
++- code shaped like the right side of a law of a loaded module (section 4) and the law's left side, when that is the same program: a law's left side computes every argument, so a parameter that the right side uses only on some paths must be bound to code that can't fail, and none may have effects. With the standard modules, that makes one program of `option.unwrap_or(o, d)`, `option.map`, `option.and_then`, `option.ok_or`, `outcome.map` and `outcome.map_err` and the `match` each stands for, `list.par_map` and `list.map`, and `int.to_text(n)` or `bool.to_text(b)` and `"{n}"`, also inside a longer text. A law whose sides are two calls with the same parameters in the same places (`par_map(xs, f)` is `map(xs, f)`) also makes the two functions one when they are passed as values.
+ 
+ A call to a function from another module is hashed by that function's body, like a call inside the file, so renaming a module or a library function doesn't change a caller's hash. A call to a primitive is hashed by its module and name. A law needs its module loaded: a program that never uses `option` writes its `match` as a `match`, and that is hashed as one.
+ 

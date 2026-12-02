@@ -1,0 +1,116 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+
+-- Which counts to show.
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+-- The counts of one file, or of all files together.
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+-- A file named on the command line, with its counts when it could be read.
+type Entry = { name: Text, counts: Option[Counts] }
+
+-- The command line, sorted into flags, files and unknown options.
+type Parsed = { flags: Show, files: List[Text], unknown: List[Text] }
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const all_counts: Show = Show { lines: true, words: true, bytes: true }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+fn add_arg(p: Parsed, arg: Text) -> Parsed
+= match arg
+    case "-l" then p with { flags: p.flags with { lines: true } }
+    case "-w" then p with { flags: p.flags with { words: true } }
+    case "-c" then p with { flags: p.flags with { bytes: true } }
+    case _ then
+      if text.starts_with(arg, "-")
+      then p with { unknown: p.unknown ++ [arg] }
+      else p with { files: p.files ++ [arg] }
+  end
+
+fn parse_args(args: List[Text]) -> Parsed
+  example parse_args(["a", "-w", "-x"]) == Parsed { flags: no_flags with { words: true }, files: ["a"], unknown: ["-x"] }
+= for arg in args fold p = Parsed { flags: no_flags, files: [], unknown: [] } do
+    add_arg(p, arg)
+  end
+
+-- No flags means every count.
+fn effective(s: Show) -> Show
+= if s.lines or s.words or s.bytes then s else all_counts
+
+fn count_text(t: Text) -> Counts
+  example count_text("one two\nthree\n") == Counts { lines: 2, words: 3, bytes: 14 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn read_entry(path: Text) -> Entry
+  uses fs
+= match fs.read_text(path)
+    case Ok(contents) then Entry { name: path, counts: Some(count_text(contents)) }
+    case Err(_) then Entry { name: path, counts: None }
+  end
+
+-- The chosen counts, always in the order lines, words, bytes.
+fn shown(s: Show, c: Counts) -> List[Int]
+  example shown(Show { lines: true, words: false, bytes: true }, Counts { lines: 1, words: 2, bytes: 3 }) == [1, 3]
+= (if s.lines then [c.lines] else []) ++ (if s.words then [c.words] else []) ++ (if s.bytes then [c.bytes] else [])
+
+fn format_line(s: Show, c: Counts, label: Text, column: Int) -> Text
+  example format_line(all_counts, Counts { lines: 1, words: 2, bytes: 30 }, "f", 2) == " 1  2 30 f"
+= text.join(list.map(shown(s, c), fn (n: Int) -> Text = text.pad_left("{n}", column, " ")), " ") ++ " " ++ label
+
+fn add_counts(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn sum_counts(entries: List[Entry]) -> Counts
+= for entry in entries fold acc = zero do
+    match entry.counts
+      case Some(c) then add_counts(acc, c)
+      case None then acc
+    end
+  end
+
+fn column_width(s: Show, entries: List[Entry], all: Counts) -> Int
+= if list.length(shown(s, all)) == 1 and list.length(entries) == 1
+  then 1
+  else int.digit_count(all.bytes)
+
+fn report(parsed: Parsed) -> Int
+  uses console, fs
+= do
+    let entries = for path in parsed.files fold acc = [] do
+      acc ++ [read_entry(path)]
+    end
+    let s = effective(parsed.flags)
+    let all = sum_counts(entries)
+    let column = column_width(s, entries, all)
+    for entry in entries do
+      match entry.counts
+        case Some(c) then console.write_line(format_line(s, c, entry.name, column))
+        case None then console.error_line("wc: {entry.name}: No such file or directory")
+      end
+    end
+    if list.length(entries) > 1 then console.write_line(format_line(s, all, "total", column)) else ()
+    if list.any(entries, fn (e: Entry) -> Bool = e.counts is None) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let parsed = parse_args(env.args())
+    match parsed.unknown
+      case [bad, .._] then do
+          console.error_line("wc: unknown option '{bad}'")
+          2
+        end
+      case [] then report(parsed)
+    end
+  end

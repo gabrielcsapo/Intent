@@ -1,0 +1,15 @@
+-- rule: S8 closures capture values
+-- A function made inside a loop keeps the value it saw, not the loop's last value.
+-- expect stdout: 60
+module s8_closures_capture_values
+use console
+use list
+
+fn makers(n: Int) -> List[fn() -> Int]
+= for x in [1, 2, 3] fold made = [] do
+    if x > n then made ++ [fn () -> Int = x * 10] else made
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{list.sum(list.map(makers(0), fn (f: fn() -> Int) -> Int = f()))}")

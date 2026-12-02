@@ -1,0 +1,20 @@
+-- A small pricing pipeline, used for the edit-and-replay demo.
+fn unit_price(qty: Int) -> Int
+  requires qty >= 0
+  ensures result > 0
+= if qty >= 100 then 9 else 12
+
+fn subtotal(qty: Int) -> Int
+  requires qty >= 0
+  ensures result >= 0
+= qty * unit_price(qty)
+
+fn shipping(qty: Int) -> Int
+  requires qty >= 0
+  ensures result >= 0
+= if qty > 10 then 0 else 5
+
+fn total(qty: Int) -> Int
+  requires qty >= 0
+  ensures result >= subtotal(qty)
+= subtotal(qty) + shipping(qty)

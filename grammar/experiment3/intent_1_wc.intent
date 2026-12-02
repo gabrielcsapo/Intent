@@ -1,0 +1,174 @@
+module wc
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+-- Every file is read first, because the column width depends on the sum of
+-- the sizes of all readable files; then the report is built by a pure function
+-- and written out in argument order.
+
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Args = { show: Show, files: List[Text] }
+
+type Outcome = Read(name: Text, counts: Counts) | Missing(name: Text)
+
+type Line = Out(text: Text) | Problem(text: Text)
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+-- Flags may come anywhere; the first other argument that starts with "-" is an unknown option.
+fn parse_args(args: List[Text], acc: Args) -> Result[Args, Text]
+  example parse_args(["-w", "a", "-l", "b"], Args { show: no_flags, files: [] }) == Ok(Args { show: Show { lines: true, words: true, bytes: false }, files: ["a", "b"] })
+  example parse_args(["a", "-x", "-y"], Args { show: no_flags, files: [] }) == Err("-x")
+  example parse_args(["-"], Args { show: no_flags, files: [] }) == Err("-")
+= match args
+    case [] then Ok(acc)
+    case [arg, ..rest] then
+      match arg
+        case "-l" then parse_args(rest, acc with { show: acc.show with { lines: true } })
+        case "-w" then parse_args(rest, acc with { show: acc.show with { words: true } })
+        case "-c" then parse_args(rest, acc with { show: acc.show with { bytes: true } })
+        case _ then
+          if text.starts_with(arg, "-")
+          then Err(arg)
+          else parse_args(rest, acc with { files: acc.files ++ [arg] })
+      end
+  end
+
+-- No flags means every count.
+fn effective(show: Show) -> Show
+  ensures result.lines or result.words or result.bytes
+  example effective(no_flags) == Show { lines: true, words: true, bytes: true }
+  example effective(Show { lines: false, words: false, bytes: true }) == Show { lines: false, words: false, bytes: true }
+= if show == no_flags then Show { lines: true, words: true, bytes: true } else show
+
+fn shown_count(show: Show) -> Int
+  ensures result >= 0 and result <= 3
+= list.count([show.lines, show.words, show.bytes], fn (b: Bool) -> Bool = b)
+
+fn count(t: Text) -> Counts
+  ensures result.lines >= 0 and result.words >= 0 and result.bytes == text.byte_length(t)
+  example count("") == zero
+  example count("a b\nc\n") == Counts { lines: 2, words: 3, bytes: 6 }
+  example count(" \t\v\f\r\n x") == Counts { lines: 1, words: 1, bytes: 8 }
+  example count("no newline") == Counts { lines: 0, words: 2, bytes: 10 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn read_counts(outcomes: List[Outcome]) -> List[Counts]
+  ensures list.length(result) <= list.length(outcomes)
+= list.concat(list.map(outcomes, fn (o: Outcome) -> List[Counts] = match o
+      case Read(_, c) then [c]
+      case Missing(_) then []
+    end))
+
+fn total(outcomes: List[Outcome]) -> Counts
+= for c in read_counts(outcomes) fold acc = zero do add(acc, c) end
+
+fn digits(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  example digits(0) == 1
+  example digits(9) == 1
+  example digits(10) == 2
+  example digits(123456) == 6
+= text.byte_length(int.to_text(n))
+
+fn width(show: Show, outcomes: List[Outcome]) -> Int
+  ensures result >= 1
+= if shown_count(show) == 1 and list.length(outcomes) == 1
+  then 1
+  else digits(total(outcomes).bytes)
+
+fn format_line(show: Show, c: Counts, w: Int, name: Text) -> Text
+  requires w >= 1
+  ensures text.ends_with(result, " " ++ name)
+  example format_line(Show { lines: true, words: false, bytes: true }, Counts { lines: 3, words: 7, bytes: 120 }, 4, "f") == "   3  120 f"
+= do
+    let shown = list.concat([
+        if show.lines then [c.lines] else [],
+        if show.words then [c.words] else [],
+        if show.bytes then [c.bytes] else [],
+      ])
+    let cells = list.map(shown, fn (n: Int) -> Text = text.pad_left(int.to_text(n), w, " "))
+    text.join(cells ++ [name], " ")
+  end
+
+-- The whole report, in argument order, given what reading each file gave.
+fn report(show: Show, outcomes: List[Outcome]) -> List[Line]
+  requires show.lines or show.words or show.bytes
+  ensures list.length(result) == list.length(outcomes) + (if list.length(outcomes) > 1 then 1 else 0)
+  example report(Show { lines: true, words: false, bytes: false }, [Read("a", Counts { lines: 12, words: 0, bytes: 99 })]) == [Out("12 a")]
+  example report(Show { lines: true, words: true, bytes: true }, [Read("a", Counts { lines: 1, words: 2, bytes: 8 }), Missing("b"), Read("c", Counts { lines: 2, words: 3, bytes: 4 })]) == [Out(" 1  2  8 a"), Problem("wc: b: No such file or directory"), Out(" 2  3  4 c"), Out(" 3  5 12 total")]
+  example report(Show { lines: false, words: false, bytes: true }, [Missing("x")]) == [Problem("wc: x: No such file or directory")]
+= do
+    let w = width(show, outcomes)
+    let lines = list.map(outcomes, fn (o: Outcome) -> Line = match o
+        case Read(name, c) then Out(format_line(show, c, w, name))
+        case Missing(name) then Problem("wc: {name}: No such file or directory")
+      end)
+    if list.length(outcomes) > 1
+    then lines ++ [Out(format_line(show, total(outcomes), w, "total"))]
+    else lines
+  end
+
+fn is_missing(o: Outcome) -> Bool
+= o is Missing
+
+fn exit_code(outcomes: List[Outcome]) -> Int
+  ensures result == 0 or result == 1
+= if list.any(outcomes, is_missing) then 1 else 0
+
+fn read_one(name: Text) -> Outcome
+  uses fs
+= match fs.read_text(name)
+    case Ok(t) then Read(name, count(t))
+    case Err(_) then Missing(name)
+  end
+
+fn emit(line: Line) -> Unit
+  uses console
+= match line
+    case Out(t) then console.write_line(t)
+    case Problem(t) then console.error_line(t)
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args(), Args { show: no_flags, files: [] })
+    case Err(arg) then do
+        console.error_line("wc: unknown option '{arg}'")
+        2
+      end
+    case Ok(args) then do
+        let outcomes = for name in args.files fold acc = [] do acc ++ [read_one(name)] end
+        for line in report(effective(args.show), outcomes) do emit(line) end
+        exit_code(outcomes)
+      end
+  end
+
+test "the counts add up over the parts of a text" forall (a: Text, b: Text)
+= count(a ++ "\n" ++ b) == add(add(count(a), count(b)), Counts { lines: 1, words: 0, bytes: 1 })
+
+test "every count is padded to the same width" forall (n: Int)
+  requires n >= 0 and n <= 100000
+= do
+    let c = Counts { lines: n, words: n, bytes: n }
+    let lines = report(effective(no_flags), [Read("a", c), Read("b", c)])
+    list.all(lines, fn (l: Line) -> Bool = match l
+        case Out(t) then text.byte_length(t) >= 3 * digits(2 * n) + 3
+        case Problem(_) then false
+      end)
+  end
+
+test "one file and one count is never padded" forall (n: Int)
+  requires n >= 0 and n <= 100000
+= report(Show { lines: false, words: true, bytes: false }, [Read("f", Counts { lines: 0, words: n, bytes: 1000000 })]) == [Out("{n} f")]
+
+test "only missing files make the exit code 1"
+= exit_code([Read("a", zero), Missing("b")]) == 1 and exit_code([Read("a", zero)]) == 0 and exit_code([]) == 0

@@ -1,0 +1,50 @@
+-- rule: S13 every expression has one type before the program runs
+-- A program the checker must accept: generic library functions at two types in one
+-- function, also through a 'let' that names one, a generic function of our own with a lambda over its type parameter, a
+-- dictionary whose types come from later calls, a record field holding a function, and
+-- two records with a field of one name, each read where its type is known.
+-- expect stdout: 2 1 2 1 2 1 s 1
+module s13_types_flow_through_generics
+use console
+use dict
+use list
+
+type A = { n: Int }
+
+type B = { n: Text }
+
+type Op = { name: Text, run: fn(Int) -> Int }
+
+fn pairs[T](xs: List[T], y: T) -> List[List[T]]
+= list.map(xs, fn (x: T) -> List[T] = [x, y])
+
+fn apply(o: Op, x: Int) -> Int
+= o.run(x)
+
+const inc: Op = Op { name: "inc", run: fn (x: Int) -> Int = x + 1 }
+
+fn ga(a: A) -> Int
+= a.n
+
+fn gb(b: B) -> Text
+= b.n
+
+fn lookup(k: Text) -> Int
+= do
+    let d = dict.put(dict.put(dict.empty(), "a", 1), "b", 2)
+    match dict.get(d, k)
+      case Some(v) then v
+      case None then 0
+    end
+  end
+
+fn main() -> Unit
+  uses console
+= do
+    let rev = list.reverse
+    let a = rev([1, 2])
+    let b = rev(["x"])
+    let one = ga(A { n: 1 })
+    let s = gb(B { n: "s" })
+    console.write_line("{list.length(a)} {list.length(b)} {list.length(pairs([1, 2], 3))} {lookup("a")} {apply(inc, 1)} {one} {s} {list.length(list.reverse([true]))}")
+  end

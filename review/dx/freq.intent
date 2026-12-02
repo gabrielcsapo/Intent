@@ -1,0 +1,48 @@
+module freq
+use console
+use dict
+use env
+use fs
+use list
+use option
+use text
+
+type Entry = { word: Text, count: Int }
+
+fn tally(words: List[Text]) -> dict.Dict[Text, Int]
+= for w in words fold counts = dict.empty() do
+    let current = dict.get(counts, w)
+    match current
+      case Some(n) then dict.put(counts, w, n + 1)
+      case None then dict.put(counts, w, 1)
+    end
+  end
+
+fn entries(counts: dict.Dict[Text, Int]) -> List[Entry]
+= list.map(dict.keys(counts), fn (k: Text) -> Entry = Entry { word: k, count: option.unwrap_or(dict.get(counts, k), 0) })
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let args = env.args()
+    match list.first(args)
+      case None then do
+        console.error_line("usage: freq FILE")
+        1
+      end
+      case Some(path) then match fs.read_text(path)
+        case Err(why) then do
+          console.error_line("freq: {why}")
+          1
+        end
+        case Ok(body) then do
+          let words = text.words(text.ascii_lower(body))
+          let es = entries(tally(words))
+          for e in list.take(es, 10) do
+            console.write_line("{e.count} {e.word}")
+          end
+          0
+        end
+      end
+    end
+  end

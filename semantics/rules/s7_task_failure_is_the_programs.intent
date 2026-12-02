@@ -1,0 +1,17 @@
+-- rule: S7 a program ends when its tasks end
+-- A failure inside a task is the program's failure, even when nobody joins it.
+-- expect stderr-has: integer overflow
+-- expect exit: 1
+module s7_task_failure_is_the_programs
+use console
+use task
+
+fn square(a: Int) -> Int
+= a * a
+
+fn main() -> Unit
+  uses console, task
+= do
+    let _ = task.spawn(fn () -> Int = square(4000000000))
+    console.write_line("main done")
+  end

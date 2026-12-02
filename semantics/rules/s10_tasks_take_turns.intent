@@ -1,0 +1,31 @@
+-- rule: S10 tasks take turns at effects
+-- Main is task 0 and each spawn takes the next id. The task whose turn it is does its
+-- next effect, then the turn passes to the next task that can go, in id order, so two
+-- tasks that print interleave the same way on every run, build and machine.
+-- expect stdout: a 0
+-- expect stdout: a 1
+-- expect stdout: b 0
+-- expect stdout: a 2
+-- expect stdout: b 1
+-- expect stdout: b 2
+-- expect stdout: joined 6
+module s10_tasks_take_turns
+use console
+use task
+
+fn say(who: Text, n: Int) -> Int
+  uses console
+= for i in 0 ..< n fold k = 0 do
+    console.write_line("{who} {i}")
+    k + 1
+  end
+
+fn main() -> Unit
+  uses console, task
+= do
+    let a = task.spawn(fn () -> Int uses console = say("a", 3))
+    let b = task.spawn(fn () -> Int uses console = say("b", 3))
+    let x = task.join(a)
+    let y = task.join(b)
+    console.write_line("joined {x + y}")
+  end

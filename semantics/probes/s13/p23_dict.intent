@@ -1,0 +1,8 @@
+module p23_dict
+use console
+
+use dict
+
+fn main() -> Unit
+  uses console
+= console.write_line("{dict.get(dict.put(dict.empty(), 1, "a"), "k")}")

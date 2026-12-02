@@ -1,0 +1,26 @@
+-- rule: S1 one effect per expression
+-- Arguments too: swapping parameters must not be able to swap what a program prints.
+-- expect check-error: both have effects inside one expression
+module s1_two_effect_args_rejected
+use console
+
+fn num(n: Int) -> Int
+  uses console
+= do
+    console.write_line("num")
+    n
+  end
+
+fn word(w: Text) -> Text
+  uses console
+= do
+    console.write_line("word")
+    w
+  end
+
+fn show(n: Int, w: Text) -> Text
+= "{w}={n}"
+
+fn main() -> Unit
+  uses console
+= console.write_line(show(num(1), word("x")))

@@ -1,0 +1,8 @@
+module forever
+effect
+
+-- 'uses forever' marks a function that may run until it is stopped, like a
+-- server's accept loop, and every function that calls one. It is the only
+-- place a program may run for ever (rule S19): any other recursion has a
+-- 'decreases', an Int that each of its calls must make smaller, checked at
+-- every call. A forever function has no 'decreases'.

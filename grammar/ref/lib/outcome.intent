@@ -1,0 +1,39 @@
+module outcome
+
+-- Helpers for the core type Result, Ok(value) | Err(error). The module is called
+-- outcome because 'result' already names the return value inside 'ensures'.
+-- Each helper has a law, so the match it stands for and the call are one program
+-- to the hash. The call is the spelling to write.
+
+-- Changes the value of an Ok and passes an Err on as it is.
+fn map[T, U, E](r: Result[T, E], f: fn(T) -> U) -> Result[U, E]
+  example map(Ok(3), fn (x: Int) -> Int = x * 10) == Ok(30)
+  example map(Err("bad"), fn (x: Int) -> Int = x * 10) == Err("bad")
+= match r
+    case Ok(x) then Ok(f(x))
+    case Err(e) then Err(e)
+  end
+
+-- Changes the error of an Err and passes an Ok on as it is, so a 'try' can
+-- turn one module's errors into the caller's own.
+fn map_err[T, E, F](r: Result[T, E], f: fn(E) -> F) -> Result[T, F]
+  example map_err(Err(4), fn (e: Int) -> Text = "code {e}") == Err("code 4")
+  example map_err(Ok(1), fn (e: Int) -> Text = "code {e}") == Ok(1)
+= match r
+    case Ok(x) then Ok(x)
+    case Err(e) then Err(f(e))
+  end
+
+law map_match[T, U, E](r: Result[T, E], f: fn(T) -> U)
+= map(r, f)
+  == (match r
+      case Ok(x) then Ok(f(x))
+      case Err(e) then Err(e)
+    end)
+
+law map_err_match[T, E, F](r: Result[T, E], f: fn(E) -> F)
+= map_err(r, f)
+  == (match r
+      case Ok(x) then Ok(x)
+      case Err(e) then Err(f(e))
+    end)

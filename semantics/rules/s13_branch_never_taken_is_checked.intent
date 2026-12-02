@@ -1,0 +1,14 @@
+-- rule: S13 every expression has one type before the program runs
+-- The else branch is Text in a function that promises Int. The program only ever takes the
+-- then branch, so before S13 it ran and printed 1, and the mistake waited for an input
+-- nobody tried. Now check rejects it, whatever the inputs.
+-- expect check-error: this is Text, but 'f' promises Int
+module s13_branch_never_taken_is_checked
+use console
+
+fn f(b: Bool) -> Int
+= if b then 1 else "never"
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f(true)}")

@@ -1,0 +1,19 @@
+-- rule: S3 laws must be sound
+-- option.ok_or with a fallback that can't fail: the call that a hand-written match equals.
+-- expect stdout: 1 err 2
+module s3_ok_or_call
+use console
+use option
+
+fn to_result(o: Option[Int], d: Int) -> Result[Int, Int]
+= option.ok_or(o, d)
+
+fn show(r: Result[Int, Int]) -> Text
+= match r
+    case Ok(v) then "{v}"
+    case Err(e) then "err {e}"
+  end
+
+fn main() -> Unit
+  uses console
+= console.write_line("{show(to_result(Some(1), 2))} {show(to_result(None, 2))}")

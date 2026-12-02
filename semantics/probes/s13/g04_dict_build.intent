@@ -1,0 +1,13 @@
+module g04_dict_build
+use console
+use dict
+
+fn main() -> Unit
+  uses console
+= do
+    let d = dict.put(dict.put(dict.empty(), "a", 1), "b", 2)
+    match dict.get(d, "a")
+      case Some(v) then console.write_line("{v}")
+      case None then console.write_line("none")
+    end
+  end

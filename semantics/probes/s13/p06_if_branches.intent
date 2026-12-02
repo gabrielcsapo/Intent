@@ -1,0 +1,9 @@
+module p06_if_branches
+use console
+
+fn f(b: Bool) -> Int
+= if b then 1 else "no"
+
+fn main() -> Unit
+  uses console
+= console.write_line("{f(false)}")

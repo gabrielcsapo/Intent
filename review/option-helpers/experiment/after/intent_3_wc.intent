@@ -1,0 +1,117 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of Unix wc: lines, words and bytes for each file, with a total.
+
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Args = { show: Show, files: List[Text], unknown: Option[Text] }
+
+type Report = Found(file: Text, counts: Counts) | Missing(file: Text)
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+fn take_arg(parsed: Args, arg: Text) -> Args
+= if arg == "-l"
+  then parsed with { show: parsed.show with { lines: true } }
+  else if arg == "-w"
+  then parsed with { show: parsed.show with { words: true } }
+  else if arg == "-c"
+  then parsed with { show: parsed.show with { bytes: true } }
+  else if text.starts_with(arg, "-")
+  then (if parsed.unknown is None then parsed with { unknown: Some(arg) } else parsed)
+  else parsed with { files: parsed.files ++ [arg] }
+
+fn parse_args(args: List[Text]) -> Args
+  example parse_args(["-l", "a", "-l"]).files == ["a"]
+  example parse_args(["-x", "-y"]).unknown == Some("-x")
+= do
+    let parsed = for arg in args fold acc = Args { show: no_flags, files: [], unknown: None } do
+      take_arg(acc, arg)
+    end
+    if parsed.show == no_flags
+    then parsed with { show: Show { lines: true, words: true, bytes: true } }
+    else parsed
+  end
+
+fn count_text(t: Text) -> Counts
+  example count_text("one two\n three\n") == Counts { lines: 2, words: 3, bytes: 15 }
+  example count_text("") == zero
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add_counts(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+fn shown_count(show: Show) -> Int
+  example shown_count(Show { lines: true, words: false, bytes: true }) == 2
+= list.count([show.lines, show.words, show.bytes], fn (b: Bool) -> Bool = b)
+
+fn pad(n: Int, column_width: Int) -> Text
+  example pad(7, 3) == "  7"
+= text.pad_left("{n}", column_width, " ")
+
+fn format_row(show: Show, counts: Counts, column_width: Int, label: Text) -> Text
+  example format_row(Show { lines: true, words: false, bytes: true }, Counts { lines: 1, words: 2, bytes: 30 }, 3, "f") == "  1  30 f"
+= do
+    let cols = (if show.lines then [pad(counts.lines, column_width)] else [])
+      ++ (if show.words then [pad(counts.words, column_width)] else [])
+      ++ (if show.bytes then [pad(counts.bytes, column_width)] else [])
+    text.join(cols ++ [label], " ")
+  end
+
+fn read_file(path: Text) -> Report
+  uses fs
+= match fs.read_text(path)
+    case Ok(t) then Found(path, count_text(t))
+    case Err(_) then Missing(path)
+  end
+
+fn add_report(acc: Counts, r: Report) -> Counts
+= match r
+    case Found(_, c) then add_counts(acc, c)
+    case Missing(_) then acc
+  end
+
+fn run(parsed: Args) -> Int
+  uses console, fs
+= do
+    let reports = for path in parsed.files fold acc = [] do
+      acc ++ [read_file(path)]
+    end
+    let totals = for r in reports fold acc = zero do add_report(acc, r) end
+    let column_width = if shown_count(parsed.show) == 1 and list.length(parsed.files) == 1
+      then 1
+      else int.digit_count(totals.bytes)
+    for r in reports do
+      match r
+        case Found(path, c) then console.write_line(format_row(parsed.show, c, column_width, path))
+        case Missing(path) then console.error_line("wc: {path}: No such file or directory")
+      end
+    end
+    if list.length(parsed.files) > 1
+    then console.write_line(format_row(parsed.show, totals, column_width, "total"))
+    else ()
+    if list.any(reports, fn (r: Report) -> Bool = r is Missing) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let parsed = parse_args(env.args())
+    match parsed.unknown
+      case Some(arg) then do
+          console.error_line("wc: unknown option '{arg}'")
+          2
+        end
+      case None then run(parsed)
+    end
+  end

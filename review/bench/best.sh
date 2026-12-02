@@ -1,0 +1,3 @@
+# best of N wall time in ms: best.sh N cmd...
+n=$1; shift; best=999999
+for i in $(seq $n); do s=$(date +%s%N); "$@" >/dev/null 2>&1; e=$(date +%s%N); t=$(( (e-s)/1000000 )); [ $t -lt $best ] && best=$t; done; echo $best

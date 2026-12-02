@@ -1,0 +1,114 @@
+module wc
+use console
+use env
+use fs
+use int
+use list
+use text
+
+-- A clone of the Unix word count tool: wc [-l] [-w] [-c] FILE...
+
+type Show = { lines: Bool, words: Bool, bytes: Bool }
+
+type Counts = { lines: Int, words: Int, bytes: Int }
+
+type Request = { show: Show, files: List[Text], unknown: Option[Text] }
+
+type Entry = { name: Text, counts: Option[Counts] }
+
+const no_flags: Show = Show { lines: false, words: false, bytes: false }
+
+const zero: Counts = Counts { lines: 0, words: 0, bytes: 0 }
+
+fn add_arg(r: Request, arg: Text) -> Request
+= if arg == "-l"
+  then r with { show: r.show with { lines: true } }
+  else if arg == "-w"
+  then r with { show: r.show with { words: true } }
+  else if arg == "-c"
+  then r with { show: r.show with { bytes: true } }
+  else if text.starts_with(arg, "-")
+  then (if r.unknown is None then r with { unknown: Some(arg) } else r)
+  else r with { files: r.files ++ [arg] }
+
+fn parse_args(args: List[Text]) -> Request
+  example parse_args(["a", "-w", "b"]).files == ["a", "b"]
+  example parse_args(["-x", "-y"]).unknown == Some("-x")
+= for a in args fold r = Request { show: no_flags, files: [], unknown: None } do
+    add_arg(r, a)
+  end
+
+-- With no flags, every count is shown.
+fn effective(s: Show) -> Show
+= if s.lines or s.words or s.bytes then s else Show { lines: true, words: true, bytes: true }
+
+fn count_text(t: Text) -> Counts
+  example count_text("a b\nc\n") == Counts { lines: 2, words: 3, bytes: 6 }
+  example count_text("") == Counts { lines: 0, words: 0, bytes: 0 }
+= Counts { lines: text.count(t, "\n"), words: list.length(text.words(t)), bytes: text.byte_length(t) }
+
+fn add_counts(a: Counts, b: Counts) -> Counts
+= Counts { lines: a.lines + b.lines, words: a.words + b.words, bytes: a.bytes + b.bytes }
+
+-- The chosen counts, always in the order lines, words, bytes.
+fn chosen(s: Show, c: Counts) -> List[Int]
+  example chosen(Show { lines: true, words: false, bytes: true }, Counts { lines: 1, words: 2, bytes: 3 }) == [1, 3]
+= (if s.lines then [c.lines] else []) ++ (if s.words then [c.words] else []) ++ (if s.bytes then [c.bytes] else [])
+
+fn format_line(nums: List[Int], column_width: Int, label: Text) -> Text
+  example format_line([1, 22], 3, "f") == "  1  22 f"
+= do
+    let cells = list.map(nums, fn (n: Int) -> Text = text.pad_left("{n}", column_width, " "))
+    text.join(cells ++ [label], " ")
+  end
+
+fn read_entry(path: Text) -> Entry
+  uses fs
+= match fs.read_text(path)
+    case Ok(t) then Entry { name: path, counts: Some(count_text(t)) }
+    case Err(_) then Entry { name: path, counts: None }
+  end
+
+fn read_counts(entries: List[Entry]) -> List[Counts]
+= for e in entries fold acc = [] do
+    match e.counts
+      case Some(c) then acc ++ [c]
+      case None then acc
+    end
+  end
+
+fn report(request: Request) -> Int
+  uses console, fs
+= do
+    let show = effective(request.show)
+    let entries = for f in request.files fold acc = [] do
+      acc ++ [read_entry(f)]
+    end
+    let read_ok = read_counts(entries)
+    let total = for c in read_ok fold t = zero do
+      add_counts(t, c)
+    end
+    let shown = list.length(chosen(show, zero))
+    let column_width = if shown == 1 and list.length(request.files) == 1 then 1 else int.digit_count(total.bytes)
+    for e in entries do
+      match e.counts
+        case Some(c) then console.write_line(format_line(chosen(show, c), column_width, e.name))
+        case None then console.error_line("wc: {e.name}: No such file or directory")
+      end
+    end
+    if list.length(entries) > 1 then console.write_line(format_line(chosen(show, total), column_width, "total")) else ()
+    if list.length(read_ok) < list.length(entries) then 1 else 0
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let request = parse_args(env.args())
+    match request.unknown
+      case Some(arg) then do
+          console.error_line("wc: unknown option '{arg}'")
+          2
+        end
+      case None then report(request)
+    end
+  end

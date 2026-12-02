@@ -1,0 +1,33 @@
+-- rule: S11 a run can be recorded and replayed
+-- A replay of an edited program runs while its events match the recording and stops,
+-- with exit code 3, at the first one that differs, naming it. Here the second task's
+-- first line changes, so the replay stops at event 5, after "a 0" and "a 1".
+-- expect stdout: a 0
+-- expect stdout: a 1
+-- expect stdout: b 0
+-- expect stdout: main done
+-- expect stdout: a 2
+-- expect stdout: b 1
+-- expect stdout: b 2
+-- expect replay-edit: "b" => "c"
+-- expect replay-stdout: a 0
+-- expect replay-stdout: a 1
+-- expect replay-stderr-has: differs at event 5 of 14: the recording has task 2 console.write_line "b 0", but the program has task 2 console.write_line "c 0" (the program has changed since it was recorded)
+module s11_edit_stops_the_replay
+use console
+use task
+
+fn say(who: Text, n: Int) -> Int
+  uses console
+= for i in 0 ..< n fold k = 0 do
+    console.write_line("{who} {i}")
+    k + 1
+  end
+
+fn main() -> Unit
+  uses console, task
+= do
+    let _ = task.spawn(fn () -> Int uses console = say("a", 3))
+    let _ = task.spawn(fn () -> Int uses console = say("b", 3))
+    console.write_line("main done")
+  end

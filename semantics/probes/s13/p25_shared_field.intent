@@ -1,0 +1,16 @@
+module p25_shared_field
+use console
+
+type A = { n: Int }
+type B = { n: Text }
+
+fn get(b: B) -> Int
+= b.n
+
+fn mk() -> B
+  uses console
+= B { n: "s" }
+
+fn main() -> Unit
+  uses console
+= console.write_line("{get(mk()) + 1}")

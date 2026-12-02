@@ -1,0 +1,21 @@
+-- rule: S3 laws must be sound
+-- option.ok_or(o, e) computes e; the match it stands for doesn't when o is Some.
+-- With an error value that can fail, the law must not merge them.
+-- expect stdout: 1
+-- expect other-hash: to_result s3_ok_or_call.intent to_result
+module s3_ok_or_needs_total_fallback
+use console
+use int
+
+fn to_result(o: Option[Int], d: Int) -> Result[Int, Int]
+= match o
+    case Some(x) then Ok(x)
+    case None then Err(int.floor_div(100, d))
+  end
+
+fn main() -> Unit
+  uses console
+= match to_result(Some(1), 0)
+    case Ok(v) then console.write_line("{v}")
+    case Err(e) then console.write_line("err {e}")
+  end

@@ -1,0 +1,23 @@
+-- rule: S19 a last-step call through a function value nests, outside forever code
+-- spin and bounce call each other as their last step through a function value, so they are
+-- no recursion group and have no 'decreases'. A chain like this could go round for ever
+-- without growing, so outside forever code the call through the value nests like any other,
+-- and the chain stops at 4,000,000 levels (rule S6) instead of running on.
+-- expect stdout: 0
+-- expect stderr-has: nests more than 4000000 levels deep
+-- expect exit: 1
+module s19_value_chain_nests
+use console
+
+fn bounce(n: Int, k: fn(Int) -> Int) -> Int
+= if n == 0 then 0 else k(n - 1)
+
+fn spin(n: Int) -> Int
+= bounce(n, spin)
+
+fn main() -> Unit
+  uses console
+= do
+    console.write_line("{spin(1000)}")
+    console.write_line("{spin(4100000)}")
+  end

@@ -1,0 +1,38 @@
+-- rule: S10 tasks take turns at effects
+-- A failure that ends the program happens at its task's turn, so the task printing
+-- beside it has printed exactly the same lines when it stops, on every run.
+-- Main holds the turn while it computes, so the task waits: that is the cost.
+-- expect stdout: t 0
+-- expect stdout: main started
+-- expect stdout: t 1
+-- expect stdout: main computed 39998
+-- expect stdout: t 2
+-- expect stderr-has: division by zero
+-- expect exit: 1
+module s10_failure_at_its_turn
+use console
+use int
+use list
+use task
+
+fn say(n: Int) -> Int
+  uses console
+= for i in 0 ..< n fold k = 0 do
+    console.write_line("t {i}")
+    k + 1
+  end
+
+fn slow(n: Int) -> Int
+= list.sum(list.map(0 ..< n, fn (i: Int) -> Int = int.floor_mod(i * i, 7)))
+
+fn main() -> Int
+  uses console, task
+= do
+    let _ = task.spawn(fn () -> Int uses console = say(200))
+    console.write_line("main started")
+    let s = slow(20000)
+    console.write_line("main computed {s}")
+    let z = int.floor_div(s, s - s)
+    console.write_line("never {z}")
+    0
+  end
