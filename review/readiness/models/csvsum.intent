@@ -1,0 +1,175 @@
+module csvsum
+use console
+use dict
+use env
+use fs
+use int
+use list
+use option
+use text
+
+-- One group's figures over the integer values of the summed column.
+type Stats = { group: Text, rows: Int, total: Int, smallest: Int, largest: Int }
+
+-- Where the summed column and the group column sit in each row.
+type Columns = { value_at: Int, group_at: Int }
+
+type Tally = { groups: dict.Dict[Text, Stats], skipped: Int }
+
+-- Splits one CSV row into its fields. A field may be double-quoted, and then
+-- may hold commas, and "" stands for one literal quote.
+fn split_fields(row: Text) -> List[Text]
+  example split_fields("a,b") == ["a", "b"]
+  example split_fields("\"Di, Jr\",sales,70000") == ["Di, Jr", "sales", "70000"]
+  example split_fields("\"say \"\"hi\"\"\",x") == ["say \"hi\"", "x"]
+  example split_fields("\"\"\"a\"\"\"") == ["\"a\""]
+  example split_fields("a,,") == ["a", "", ""]
+  example split_fields("") == [""]
+= split_plain(text.chars(row), "", [])
+
+-- Outside quotes.
+fn split_plain(left: List[Text], field: Text, done: List[Text]) -> List[Text]
+  decreases list.length(left)
+= match left
+    case [] then done ++ [field]
+    case ["\"", ..after] then split_quoted(after, field, done)
+    case [",", ..after] then split_plain(after, "", done ++ [field])
+    case [c, ..after] then split_plain(after, field ++ c, done)
+  end
+
+-- Inside quotes.
+fn split_quoted(left: List[Text], field: Text, done: List[Text]) -> List[Text]
+  decreases list.length(left)
+= match left
+    case [] then done ++ [field]
+    case ["\"", "\"", ..after] then split_quoted(after, field ++ "\"", done)
+    case ["\"", ..after] then split_plain(after, field, done)
+    case [c, ..after] then split_quoted(after, field ++ c, done)
+  end
+
+-- A field written in quotes, with each quote doubled.
+fn quote_field(field: Text) -> Text
+  example quote_field("a\"b") == "\"a\"\"b\""
+= "\"" ++ text.replace(field, "\"", "\"\"") ++ "\""
+
+test "a quoted comma stays in its field"
+= split_fields("x,\"1,2\",y") == ["x", "1,2", "y"]
+
+test "a doubled quote is one quote"
+= split_fields("\"\"\"\"") == ["\""]
+
+test "an empty quoted field is empty"
+= split_fields("a,\"\",b") == ["a", "", "b"]
+
+test "plain fields come back as joined" forall (fields: List[Text])
+  requires list.length(fields) > 0
+    and list.all(fields, fn (f: Text) -> Bool =
+        not text.contains(f, ",") and not text.contains(f, "\""))
+= split_fields(text.join(fields, ",")) == fields
+
+test "quoted fields come back as written" forall (fields: List[Text])
+  requires list.length(fields) > 0
+= split_fields(text.join(list.map(fields, quote_field), ",")) == fields
+
+-- Drops one '\r' at the end, for files with Windows line ends.
+fn strip_cr(row: Text) -> Text
+  example strip_cr("a,b\r") == "a,b"
+  example strip_cr("a,b") == "a,b"
+= if text.ends_with(row, "\r")
+  then option.unwrap_or(text.slice(row, 0, text.byte_length(row) - 1), row)
+  else row
+
+-- The position of a name in the header, counting from at.
+fn position_of(names: List[Text], wanted: Text, at: Int) -> Option[Int]
+  example position_of(["a", "b"], "b", 0) == Some(1)
+  example position_of(["a", "b"], "c", 0) == None
+= match names
+    case [] then None
+    case [head, ..rest] then if head == wanted then Some(at) else position_of(rest, wanted, at + 1)
+  end
+
+fn add_value(groups: dict.Dict[Text, Stats], key: Text, value: Int) -> dict.Dict[Text, Stats]
+= match dict.get(groups, key)
+    case Some(s) then dict.put(
+        groups,
+        key,
+        s with {
+          rows: s.rows + 1,
+          total: s.total + value,
+          smallest: int.min(s.smallest, value),
+          largest: int.max(s.largest, value),
+        },
+      )
+    case None then dict.put(groups, key, Stats {
+        group: key,
+        rows: 1,
+        total: value,
+        smallest: value,
+        largest: value,
+      })
+  end
+
+fn add_row(tally: Tally, fields: List[Text], cols: Columns) -> Tally
+= do
+    let key = option.unwrap_or(list.get(fields, cols.group_at), "")
+    let raw = option.unwrap_or(list.get(fields, cols.value_at), "")
+    match int.parse(raw)
+      case Some(v) then tally with { groups: add_value(tally.groups, key, v) }
+      case None then tally with { skipped: tally.skipped + 1 }
+    end
+  end
+
+fn summarize(contents: Text, column: Text, group: Text) -> Result[Tally, Text]
+  example summarize("g,v\na,1\nb,x\na,3\n", "v", "g") is Ok
+  example summarize("g,v\na,1\n", "w", "g") == Err("unknown column: w")
+= do
+    let rows = list.filter(list.map(text.split(contents, "\n"), strip_cr), fn (r: Text) -> Bool =
+        r != "")
+    match rows
+      case [] then Err("the file is empty: no header row")
+      case [header, ..data] then do
+          let names = split_fields(header)
+          let value_at = try option.ok_or(position_of(names, column, 0), "unknown column: {column}")
+          let group_at = try option.ok_or(position_of(names, group, 0), "unknown column: {group}")
+          let cols = Columns { value_at: value_at, group_at: group_at }
+          Ok(
+            for row in data fold tally = Tally { groups: dict.empty(), skipped: 0 } do
+              add_row(tally, split_fields(row), cols)
+            end,
+          )
+        end
+    end
+  end
+
+fn report(path: Text, column: Text, group: Text) -> Int
+  uses console, fs
+= match fs.read_text(path)
+    case Err(why) then do
+        console.error_line("csvsum: cannot read {path}: {why}")
+        2
+      end
+    case Ok(contents) then
+      match summarize(contents, column, group)
+        case Err(why) then do
+            console.error_line("csvsum: {why}")
+            2
+          end
+        case Ok(tally) then do
+            for s in dict.values(tally.groups) do
+              console.write_line("{s.group} count={s.rows} sum={s.total} min={s.smallest} max={s.largest}")
+            end
+            console.write_line("skipped={tally.skipped}")
+            0
+          end
+      end
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match env.args()
+    case [path, column, group] then report(path, column, group)
+    case _ then do
+        console.error_line("usage: csvsum FILE COLUMN GROUP")
+        2
+      end
+  end

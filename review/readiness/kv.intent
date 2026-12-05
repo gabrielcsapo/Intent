@@ -1,0 +1,128 @@
+module kv
+use console
+use dict
+use env
+use int
+use list
+use net
+use option
+use text
+
+-- A tiny key-value store over HTTP.
+-- GET /k/NAME reads, PUT /k/NAME stores the body, DELETE /k/NAME removes, GET /keys lists.
+
+type Reply = { status: Int, body: Text }
+
+type Outcome = { reply: Reply, store: dict.Dict[Text, Text] }
+
+fn handle(method: Text, path: Text, body: Text, store: dict.Dict[Text, Text]) -> Outcome
+  example handle("GET", "/k/a", "", dict.put(dict.empty(), "a", "1")).reply == Reply { status: 200, body: "1" }
+  example handle("GET", "/nope", "", dict.empty()).reply.status == 404
+= match text.strip_prefix(path, "/k/")
+    case Some(key) then
+      if method == "GET"
+      then match dict.get(store, key)
+          case Some(v) then Outcome { reply: Reply { status: 200, body: v }, store: store }
+          case None then Outcome { reply: Reply { status: 404, body: "no such key\n" }, store: store }
+        end
+      else if method == "PUT"
+      then Outcome { reply: Reply { status: 201, body: "" }, store: dict.put(store, key, body) }
+      else if method == "DELETE"
+      then Outcome { reply: Reply { status: 204, body: "" }, store: dict.remove(store, key) }
+      else Outcome { reply: Reply { status: 405, body: "method not allowed\n" }, store: store }
+    case None then
+      if method == "GET" and path == "/keys"
+      then Outcome { reply: Reply { status: 200, body: text.join(dict.keys(store), "\n") ++ "\n" }, store: store }
+      else Outcome { reply: Reply { status: 404, body: "not found\n" }, store: store }
+  end
+
+fn reason(status: Int) -> Text
+= match status
+    case 200 then "OK"
+    case 201 then "Created"
+    case 204 then "No Content"
+    case 404 then "Not Found"
+    case 405 then "Method Not Allowed"
+    case _ then "Bad Request"
+  end
+
+fn read_all(conn: net.Conn, seen: Text) -> Result[Text, Text]
+  uses net
+  decreases int.max(0, 1048577 - text.byte_length(seen))
+= match text.split_once(seen, "\r\n\r\n")
+    case Some(parts) then
+      if text.byte_length(parts.after) >= content_length(parts.before) or text.byte_length(seen) > 1048576
+      then Ok(seen)
+      else do
+        let chunk = try net.read(conn, 65536)
+        if chunk == "" then Ok(seen) else read_all(conn, seen ++ chunk)
+      end
+    case None then do
+      let chunk = try net.read(conn, 65536)
+      if chunk == "" or text.byte_length(seen) > 1048576 then Ok(seen) else read_all(conn, seen ++ chunk)
+    end
+  end
+
+fn content_length(head: Text) -> Int
+= do
+    let lines = text.split(text.ascii_lower(head), "\r\n")
+    for line in lines fold n = 0 do
+      match text.strip_prefix(line, "content-length:")
+        case Some(v) then option.unwrap_or(int.parse(text.trim(v)), 0)
+        case None then n
+      end
+    end
+  end
+
+fn respond(raw: Text, store: dict.Dict[Text, Text]) -> Outcome
+= match text.split_once(raw, "\r\n\r\n")
+    case None then Outcome { reply: Reply { status: 400, body: "bad request\n" }, store: store }
+    case Some(parts) then
+      match text.split(option.unwrap_or(list.first(text.split(parts.before, "\r\n")), ""), " ")
+        case [method, path, _] then handle(method, path, parts.after, store)
+        case _ then Outcome { reply: Reply { status: 400, body: "bad request\n" }, store: store }
+      end
+  end
+
+fn serve(listener: net.Listener, store: dict.Dict[Text, Text]) -> Unit
+  uses console, forever, net
+= match net.accept(listener)
+    case Err(why) then console.error_line("accept failed: {why}")
+    case Ok(conn) then do
+      let out = match read_all(conn, "")
+          case Ok(raw) then respond(raw, store)
+          case Err(why) then Outcome { reply: Reply { status: 400, body: "read failed: {why}\n" }, store: store }
+        end
+      let r = out.reply
+      let _ = net.write(conn, "HTTP/1.1 {r.status} {reason(r.status)}\r\ncontent-length: {text.byte_length(r.body)}\r\nconnection: close\r\n\r\n{r.body}")
+      net.close(conn)
+      serve(listener, out.store)
+    end
+  end
+
+fn main() -> Int
+  uses console, env, forever, net
+= match env.args()
+    case [port_text] then
+      match int.parse(port_text)
+        case Some(port) then
+          match net.listen(port)
+            case Ok(listener) then do
+              serve(listener, dict.empty())
+              0
+            end
+            case Err(why) then do
+              console.error_line("listen: {why}")
+              1
+            end
+          end
+        case None then do
+          console.error_line("usage: kv PORT")
+          2
+        end
+      end
+    case _ then do
+      console.error_line("usage: kv PORT")
+      2
+    end
+  end

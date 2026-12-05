@@ -1,0 +1,121 @@
+module dijkstra
+use console
+use dict
+use int
+use option
+
+-- Shortest path on a weighted grid with a leftist heap as the priority queue.
+
+type Item = { cost: Int, node: Int }
+
+type Heap = Empty | Node(size: Int, rank: Int, item: Item, left: Heap, right: Heap)
+
+fn size(h: Heap) -> Int
+  ensures result >= 0
+= match h
+    case Empty then 0
+    case Node(s, _, _, _, _) then s
+  end
+
+fn rank(h: Heap) -> Int
+= match h
+    case Empty then 0
+    case Node(_, r, _, _, _) then r
+  end
+
+fn make(item: Item, a: Heap, b: Heap) -> Heap
+= if rank(a) >= rank(b)
+  then Node(size(a) + size(b) + 1, rank(b) + 1, item, a, b)
+  else Node(size(a) + size(b) + 1, rank(a) + 1, item, b, a)
+
+fn merge(a: Heap, b: Heap) -> Heap
+  ensures size(result) == size(a) + size(b)
+  decreases size(a) + size(b)
+= match a
+    case Empty then b
+    case Node(_, _, x, al, ar) then
+      match b
+        case Empty then a
+        case Node(_, _, y, bl, br) then
+          if x.cost <= y.cost
+          then make(x, al, merge(ar, b))
+          else make(y, bl, merge(a, br))
+      end
+  end
+
+fn push(h: Heap, item: Item) -> Heap
+= merge(h, Node(1, 1, item, Empty, Empty))
+
+type Popped = { item: Item, rest: Heap }
+
+fn pop(h: Heap) -> Option[Popped]
+= match h
+    case Empty then None
+    case Node(_, _, item, l, r) then Some(Popped { item: item, rest: merge(l, r) })
+  end
+
+-- grid weights from a fixed pseudo-random sequence
+fn weight(node: Int) -> Int
+  ensures result >= 1 and result <= 9
+= int.floor_mod(node * 7919 + 13, 9) + 1
+
+fn neighbours(node: Int, width: Int, height: Int) -> List[Int]
+= do
+    let x = int.floor_mod(node, width)
+    let y = int.floor_div(node, width)
+    (if x > 0 then [node - 1] else [])
+      ++ (if x + 1 < width then [node + 1] else [])
+      ++ (if y > 0 then [node - width] else [])
+      ++ (if y + 1 < height then [node + width] else [])
+  end
+
+type Search = { dist: dict.Dict[Int, Int], heap: Heap }
+
+fn relax(s: Search, from: Item, to: Int) -> Search
+= do
+    let cand = from.cost + weight(to)
+    let better = match dict.get(s.dist, to)
+        case Some(d) then cand < d
+        case None then true
+      end
+    if better
+    then Search { dist: dict.put(s.dist, to, cand), heap: push(s.heap, Item { cost: cand, node: to }) }
+    else s
+  end
+
+fn run(s: Search, width: Int, height: Int, fuel: Int) -> dict.Dict[Int, Int]
+= if fuel <= 0
+  then s.dist
+  else match pop(s.heap)
+      case None then s.dist
+      case Some(p) then do
+        let stale = option.unwrap_or(dict.get(s.dist, p.item.node), p.item.cost) < p.item.cost
+        if stale
+        then run(s with { heap: p.rest }, width, height, fuel - 1)
+        else do
+          let next = for n in neighbours(p.item.node, width, height) fold acc = s with { heap: p.rest } do
+              relax(acc, p.item, n)
+            end
+          run(next, width, height, fuel - 1)
+        end
+      end
+    end
+
+fn shortest(width: Int, height: Int) -> Option[Int]
+  requires width > 0 and height > 0
+  example shortest(2, 2) == Some(int.min(weight(1), weight(2)) + weight(3))
+= do
+    let start = Search { dist: dict.put(dict.empty(), 0, 0), heap: push(Empty, Item { cost: 0, node: 0 }) }
+    let dist = run(start, width, height, width * height * 8)
+    dict.get(dist, width * height - 1)
+  end
+
+fn main() -> Int
+  uses console
+= do
+    match shortest(300, 300)
+      case Some(d) then console.write_line("shortest: {d}")
+      case None then console.write_line("unreachable")
+    end
+    0
+  end

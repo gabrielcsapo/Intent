@@ -1,0 +1,81 @@
+module grep
+use console
+use env
+use fs
+use list
+use text
+
+-- grep: print lines that contain a pattern, with file name and line number.
+-- Usage: grep [-i] [-n] [-c] pattern file...
+
+type Options = { ignore_case: Bool, numbers: Bool, count_only: Bool, pattern: Text, files: List[Text] }
+
+type Hit = { line_no: Int, line: Text }
+
+fn parse_args(args: List[Text], opts: Options) -> Result[Options, Text]
+= match args
+    case [] then if opts.pattern == "" then Err("usage: grep [-i] [-n] [-c] pattern file...") else Ok(opts)
+    case ["-i", ..rest] then parse_args(rest, opts with { ignore_case: true })
+    case ["-n", ..rest] then parse_args(rest, opts with { numbers: true })
+    case ["-c", ..rest] then parse_args(rest, opts with { count_only: true })
+    case [arg, ..rest] then
+      if opts.pattern == ""
+      then parse_args(rest, opts with { pattern: arg })
+      else parse_args(rest, opts with { files: opts.files ++ [arg] })
+  end
+
+fn matches(line: Text, pattern: Text, ignore_case: Bool) -> Bool
+= if ignore_case
+  then text.contains(text.ascii_lower(line), text.ascii_lower(pattern))
+  else text.contains(line, pattern)
+
+fn hits(content: Text, opts: Options) -> List[Hit]
+  example list.length(hits("a\nb\nab\n", Options { ignore_case: false, numbers: false, count_only: false, pattern: "a", files: [] })) == 2
+= do
+    let lines = text.split(content, "\n")
+    let numbered = for line in lines fold acc = [] do
+        acc ++ [Hit { line_no: list.length(acc) + 1, line: line }]
+      end
+    list.filter(numbered, fn (h: Hit) -> Bool = matches(h.line, opts.pattern, opts.ignore_case))
+  end
+
+fn show(h: Hit, name: Text, opts: Options, many: Bool) -> Text
+= do
+    let prefix = if many then "{name}:" else ""
+    let num = if opts.numbers then "{h.line_no}:" else ""
+    "{prefix}{num}{h.line}"
+  end
+
+fn grep_file(path: Text, opts: Options, many: Bool) -> Int
+  uses console, fs
+= match fs.read_text(path)
+    case Err(why) then do
+      console.error_line("grep: {path}: {why}")
+      2
+    end
+    case Ok(content) then do
+      let found = hits(content, opts)
+      if opts.count_only
+      then console.write_line(if many then "{path}:{list.length(found)}" else "{list.length(found)}")
+      else for h in found do
+          console.write_line(show(h, path, opts, many))
+        end
+      if list.length(found) == 0 then 1 else 0
+    end
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= match parse_args(env.args(), Options { ignore_case: false, numbers: false, count_only: false, pattern: "", files: [] })
+    case Err(why) then do
+      console.error_line(why)
+      2
+    end
+    case Ok(opts) then do
+      let many = list.length(opts.files) > 1
+      let codes = for path in opts.files fold acc = [] do
+          acc ++ [grep_file(path, opts, many)]
+        end
+      if list.contains(codes, 2) then 2 else if list.contains(codes, 0) then 0 else 1
+    end
+  end

@@ -1,0 +1,322 @@
+module todo
+use console
+use env
+use fs
+use int
+use list
+use option
+use outcome
+use text
+
+-- A to-do list kept in todo.db in the current folder.
+--
+-- File format (version 1), one record per line, fields separated by a tab:
+--   todo 1                 the format line
+--   next N                 the id the next added item gets; ids are never reused
+--   ID <tab> o|x <tab> TEXT   one item: o is open, x is done
+-- TEXT is percent-escaped: '%' is written %25, tab %09, newline %0A and
+-- carriage return %0D, so an item's text can hold any byte and still fit
+-- on one line and in one field. Items are in increasing id order.
+
+type Item = { id: Int, finished: Bool, label: Text }
+
+type Db = { next_id: Int, items: List[Item] }
+
+type Command = Add(label: Text) | MarkDone(id: Int) | ShowList | Remove(id: Int) | Stats
+
+-- What a command gives: the list after it, the lines to print, and whether to save.
+type Step = { db: Db, output: List[Text], changed: Bool }
+
+const db_path: Text = "todo.db"
+
+const empty_db: Db = Db { next_id: 1, items: [] }
+
+-- File format ------------------------------------------------------------
+
+fn escape(raw: Text) -> Text
+  example escape("a\tb%c") == "a%09b%25c"
+  example escape("x\ny\rz") == "x%0Ay%0Dz"
+= text.replace(
+    text.replace(text.replace(text.replace(raw, "%", "%25"), "\t", "%09"), "\n", "%0A"),
+    "\r",
+    "%0D",
+  )
+
+-- Every '%' in escaped text starts one of the four escapes, so replacing %25 last
+-- can't make an escape that wasn't there.
+fn unescape(field: Text) -> Text
+  example unescape("a%09b%25c") == "a\tb%c"
+  example unescape("%2509") == "%09"
+  example unescape(escape("50%09 and %0A%%25")) == "50%09 and %0A%%25"
+= text.replace(
+    text.replace(text.replace(text.replace(field, "%09", "\t"), "%0A", "\n"), "%0D", "\r"),
+    "%25",
+    "%",
+  )
+
+fn mark_of(item: Item) -> Text
+  example mark_of(Item { id: 1, finished: true, label: "" }) == "x"
+= if item.finished then "x" else "o"
+
+fn render_item(item: Item) -> Text
+  example render_item(Item { id: 3, finished: false, label: "a\tb" }) == "3\to\ta%09b"
+= "{item.id}\t{mark_of(item)}\t{escape(item.label)}"
+
+fn render_db(db: Db) -> Text
+  example render_db(empty_db) == "todo 1\nnext 1\n"
+  example render_db(Db { next_id: 3, items: [Item { id: 2, finished: true, label: "milk" }] })
+    == "todo 1\nnext 3\n2\tx\tmilk\n"
+= text.join(["todo 1", "next {db.next_id}"] ++ list.map(db.items, render_item), "\n") ++ "\n"
+
+fn parse_next(next_line: Text) -> Result[Int, Text]
+  example parse_next("next 12") == Ok(12)
+  example parse_next("next -1") == Err("todo.db: bad next id in 'next -1'")
+= do
+    let digits = try option.ok_or(
+        text.strip_prefix(next_line, "next "),
+        "todo.db: second line should be 'next N', not '{next_line}'",
+      )
+    option.ok_or(int.parse_natural(digits), "todo.db: bad next id in '{next_line}'")
+  end
+
+fn parse_mark(mark: Text) -> Result[Bool, Text]
+  example parse_mark("x") == Ok(true)
+  example parse_mark("o") == Ok(false)
+  example parse_mark("?") == Err("todo.db: bad state '?'")
+= match mark
+    case "x" then Ok(true)
+    case "o" then Ok(false)
+    case _ then Err("todo.db: bad state '{mark}'")
+  end
+
+fn parse_item(line: Text) -> Result[Item, Text]
+  example parse_item("7\tx\ta%09b") == Ok(Item { id: 7, finished: true, label: "a\tb" })
+  example parse_item("7\tx") == Err("todo.db: bad line '7\tx'")
+= match text.split(line, "\t")
+    case [id_field, mark, label_field] then do
+        let id = try option.ok_or(int.parse_natural(id_field), "todo.db: bad id in line '{line}'")
+        let finished = try parse_mark(mark)
+        Ok(Item { id: id, finished: finished, label: unescape(label_field) })
+      end
+    case _ then Err("todo.db: bad line '{line}'")
+  end
+
+-- Items in the file, each with an id above the one before it.
+fn parse_items(lines: List[Text], after: Int) -> Result[List[Item], Text]
+= match lines
+    case [] then Ok([])
+    case [first_line, ..rest] then do
+        let item = try parse_item(first_line)
+        let ordered = try check_after(item, after)
+        let tail = try parse_items(rest, item.id)
+        Ok([ordered] ++ tail)
+      end
+  end
+
+fn check_after(item: Item, after: Int) -> Result[Item, Text]
+= if item.id > after then Ok(item) else Err("todo.db: id {item.id} is out of order")
+
+fn parse_db(contents: Text) -> Result[Db, Text]
+  example parse_db("todo 1\nnext 1\n") == Ok(empty_db)
+  example parse_db("hello\n") == Err("todo.db: not a to-do file (first line should be 'todo 1')")
+  example parse_db("todo 1\nnext 2\n5\to\tx\n") == Err("todo.db: id 5 is not below the next id 2")
+= match text.split(contents, "\n")
+    case ["todo 1", next_line, ..rest] then do
+        let next_id = try parse_next(next_line)
+        let items = try parse_items(list.filter(rest, fn (l: Text) -> Bool = l != ""), 0)
+        let below = try check_below(items, next_id)
+        Ok(Db { next_id: next_id, items: below })
+      end
+    case _ then Err("todo.db: not a to-do file (first line should be 'todo 1')")
+  end
+
+fn check_below(items: List[Item], next_id: Int) -> Result[List[Item], Text]
+= match list.find(items, fn (item: Item) -> Bool = item.id >= next_id)
+    case Some(item) then Err("todo.db: id {item.id} is not below the next id {next_id}")
+    case None then Ok(items)
+  end
+
+test "escaping round-trips any text" forall (raw: Text)
+= unescape(escape(raw)) == raw
+
+test "escaped text holds no tab or line break" forall (raw: Text)
+= not text.contains(escape(raw), "\t") and not text.contains(escape(raw), "\n")
+
+test "a file with one item round-trips" forall (next_id: Int, finished: Bool, label: Text)
+  requires next_id >= 2 and next_id <= 100000
+= do
+    let db = Db { next_id: next_id, items: [
+        Item { id: next_id - 1, finished: finished, label: label },
+      ] }
+    parse_db(render_db(db)) == Ok(db)
+  end
+
+test "a file with many items round-trips" forall (labels: List[Text])
+= do
+    let items = numbered(labels, 1)
+    let db = Db { next_id: list.length(labels) + 1, items: items }
+    parse_db(render_db(db)) == Ok(db)
+  end
+
+-- Items with ids from first_id up, every other one done.
+fn numbered(labels: List[Text], first_id: Int) -> List[Item]
+= match labels
+    case [] then []
+    case [label, ..rest] then
+      [Item { id: first_id, finished: int.floor_mod(first_id, 2) == 0, label: label }]
+      ++ numbered(rest, first_id + 1)
+  end
+
+-- Commands -----------------------------------------------------------------
+
+const usage: Text = "usage: todo add TEXT... | done ID | list | remove ID | stats"
+
+fn parse_id(word: Text) -> Result[Int, Text]
+  example parse_id("12") == Ok(12)
+  example parse_id("x") == Err("'x' is not an id")
+= option.ok_or(int.parse_natural(word), "'{word}' is not an id")
+
+fn parse_command(args: List[Text]) -> Result[Command, Text]
+  example parse_command(["add", "buy", "milk"]) == Ok(Add("buy milk"))
+  example parse_command(["add"]) == Err("add needs the item's text")
+  example parse_command(["done", "3"]) == Ok(MarkDone(3))
+  example parse_command(["done", "x"]) == Err("'x' is not an id")
+  example parse_command(["list"]) == Ok(ShowList)
+  example parse_command(["remove", "2"]) == Ok(Remove(2))
+  example parse_command(["stats"]) == Ok(Stats)
+  example parse_command([]) == Err(usage)
+  example parse_command(["list", "extra"]) == Err(usage)
+= match args
+    case ["add", ..words] then add_command(text.join(words, " "))
+    case ["done", word] then outcome.map(parse_id(word), fn (id: Int) -> Command = MarkDone(id))
+    case ["list"] then Ok(ShowList)
+    case ["remove", word] then outcome.map(parse_id(word), fn (id: Int) -> Command = Remove(id))
+    case ["stats"] then Ok(Stats)
+    case _ then Err(usage)
+  end
+
+fn add_command(label: Text) -> Result[Command, Text]
+= if text.trim(label) == "" then Err("add needs the item's text") else Ok(Add(label))
+
+fn has_id(db: Db, id: Int) -> Bool
+= list.any(db.items, fn (item: Item) -> Bool = item.id == id)
+
+fn list_lines(db: Db) -> List[Text]
+  example list_lines(Db { next_id: 4, items: [
+      Item { id: 1, finished: true, label: "a" },
+      Item { id: 2, finished: false, label: "b" },
+      Item { id: 3, finished: false, label: "c" },
+    ] })
+    == ["2. b", "3. c", "1. [x] a"]
+= do
+    let open = list.filter(db.items, fn (item: Item) -> Bool = not item.finished)
+    let closed = list.filter(db.items, fn (item: Item) -> Bool = item.finished)
+    list.map(open, fn (item: Item) -> Text = "{item.id}. {item.label}")
+    ++ list.map(closed, fn (item: Item) -> Text = "{item.id}. [x] {item.label}")
+  end
+
+fn stats_line(db: Db) -> Text
+= do
+    let closed = list.count(db.items, fn (item: Item) -> Bool = item.finished)
+    "open={list.length(db.items) - closed} done={closed}"
+  end
+
+fn execute(db: Db, command: Command) -> Result[Step, Text]
+  example execute(empty_db, Add("x"))
+    == Ok(Step {
+        db: Db { next_id: 2, items: [Item { id: 1, finished: false, label: "x" }] },
+        output: ["1"],
+        changed: true,
+      })
+  example execute(empty_db, MarkDone(1)) == Err("done: no item with id 1")
+  example execute(empty_db, Remove(1)) == Err("remove: no item with id 1")
+= match command
+    case Add(label) then do
+        let item = Item { id: db.next_id, finished: false, label: label }
+        let grown = Db { next_id: db.next_id + 1, items: db.items ++ [item] }
+        Ok(Step { db: grown, output: ["{db.next_id}"], changed: true })
+      end
+    case MarkDone(id) then
+      if has_id(db, id)
+      then do
+          let items = list.map(db.items, fn (item: Item) -> Item = if item.id == id
+            then item with { finished: true }
+            else item)
+          Ok(Step { db: db with { items: items }, output: [], changed: true })
+        end
+      else Err("done: no item with id {id}")
+    case ShowList then Ok(Step { db: db, output: list_lines(db), changed: false })
+    case Remove(id) then
+      if has_id(db, id)
+      then do
+          let items = list.filter(db.items, fn (item: Item) -> Bool = item.id != id)
+          Ok(Step { db: db with { items: items }, output: [], changed: true })
+        end
+      else Err("remove: no item with id {id}")
+    case Stats then Ok(Step { db: db, output: [stats_line(db)], changed: false })
+  end
+
+test "ids are never reused after a remove"
+= do
+    let one = execute(empty_db, Add("a"))
+    let two = outcome.map(one, fn (s: Step) -> Db = s.db)
+    match two
+      case Ok(after_add) then
+        match execute(after_add, Remove(1))
+          case Ok(removed) then
+            match execute(removed.db, Add("b"))
+              case Ok(again) then again.output == ["2"]
+              case Err(_) then false
+            end
+          case Err(_) then false
+        end
+      case Err(_) then false
+    end
+  end
+
+-- Effects ------------------------------------------------------------------
+
+-- A missing or unreadable todo.db is an empty list.
+fn load_db() -> Result[Db, Text]
+  uses fs
+= match fs.read_text(db_path)
+    case Ok(contents) then parse_db(contents)
+    case Err(_) then Ok(empty_db)
+  end
+
+fn save_db(db: Db) -> Result[Unit, Text]
+  uses fs
+= outcome.map_err(fs.write_text(db_path, render_db(db)), fn (why: Text) -> Text =
+    "cannot write {db_path}: {why}")
+
+fn save_if_changed(step: Step) -> Result[Unit, Text]
+  uses fs
+= if step.changed then save_db(step.db) else Ok(())
+
+fn run(args: List[Text]) -> Result[List[Text], Text]
+  uses fs
+= do
+    let command = try parse_command(args)
+    let db = try load_db()
+    let step = try execute(db, command)
+    let _ = try save_if_changed(step)
+    Ok(step.output)
+  end
+
+fn main() -> Int
+  uses console, env, fs
+= do
+    let args = env.args()
+    match run(args)
+      case Ok(lines) then do
+          for line in lines do
+            console.write_line(line)
+          end
+          0
+        end
+      case Err(message) then do
+          console.error_line("todo: {message}")
+          1
+        end
+    end
+  end

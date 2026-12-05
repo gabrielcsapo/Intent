@@ -1,0 +1,45 @@
+module pcount
+use console
+use env
+use fs
+use list
+use task
+use text
+
+-- Count words in many files at once, one task per file, then read
+-- extra file names from standard input until it ends.
+
+type Result1 = { path: Text, words: Int, ok: Bool }
+
+fn count_file(path: Text) -> Result1
+  uses fs
+= match fs.read_text(path)
+    case Ok(body) then Result1 { path: path, words: list.length(text.words(body)), ok: true }
+    case Err(why) then Result1 { path: "{path} ({why})", words: 0, ok: false }
+  end
+
+fn read_names(acc: List[Text]) -> List[Text]
+  uses console, forever
+= match console.read_line()
+    case Some(line) then read_names(acc ++ [text.trim(line)])
+    case None then acc
+  end
+
+fn main() -> Int
+  uses console, env, forever, fs, task
+= do
+    let args = env.args()
+    let names = args ++ read_names([])
+    let jobs = for p in names fold acc = [] do
+        acc ++ [task.spawn(fn () -> Result1 uses fs = count_file(p))]
+      end
+    let results = for j in jobs fold acc = [] do
+        acc ++ [task.join(j)]
+      end
+    for r in results do
+      console.write_line("{r.words} {r.path}")
+    end
+    let total = list.sum(list.map(results, fn (r: Result1) -> Int = r.words))
+    console.write_line("{total} total")
+    if list.all(results, fn (r: Result1) -> Bool = r.ok) then 0 else 1
+  end

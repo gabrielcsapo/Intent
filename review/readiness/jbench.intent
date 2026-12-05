@@ -1,0 +1,198 @@
+module jbench
+use console
+use env
+use fs
+use int
+use list
+use option
+use text
+
+-- A JSON parser and printer over byte positions.
+
+type Json =
+  | Null
+  | Boolean(value: Bool)
+  | Number(value: Int)
+  | Str(value: Text)
+  | Arr(items: List[Json])
+  | Obj(fields: List[Member])
+
+type Member = { key: Text, value: Json }
+
+type Parsed = { value: Json, next: Int }
+
+type Cut = { piece: Text, next: Int }
+
+fn skip_ws(src: Text, i: Int) -> Int
+= text.skip_whitespace(src, i, 1)
+
+fn byte(src: Text, i: Int) -> Int
+= option.unwrap_or(text.byte_at(src, i), -1)
+
+fn expect_word(src: Text, i: Int, word: Text, value: Json) -> Result[Parsed, Text]
+= match text.slice(src, i, i + text.byte_length(word))
+    case Some(found) then
+      if found == word then Ok(Parsed { value: value, next: i + text.byte_length(word) })
+      else Err("expected {word} at {i}")
+    case None then Err("expected {word} at {i}")
+  end
+
+fn digits_end(src: Text, i: Int) -> Int
+  requires i >= 0
+  decreases text.byte_length(src) - i
+= do
+    let b = byte(src, i)
+    if b >= 48 and b <= 57 then digits_end(src, i + 1) else i
+  end
+
+fn parse_number(src: Text, i: Int) -> Result[Parsed, Text]
+= do
+    let start_digits = if byte(src, i) == 45 then i + 1 else i
+    let stop = digits_end(src, start_digits)
+    match text.slice(src, i, stop)
+      case Some(raw) then
+        match int.parse(raw)
+          case Some(n) then Ok(Parsed { value: Number(n), next: stop })
+          case None then Err("bad number at {i}")
+        end
+      case None then Err("bad number at {i}")
+    end
+  end
+
+-- reads a string body starting after the opening quote
+fn parse_string(src: Text, i: Int, acc: Text) -> Result[Cut, Text]
+  requires i >= 0
+  decreases text.byte_length(src) - i
+= match byte(src, i)
+    case -1 then Err("unterminated string")
+    case 34 then Ok(Cut { piece: acc, next: i + 1 })
+    case 92 then
+      match byte(src, i + 1)
+        case 110 then parse_string(src, i + 2, acc ++ "\n")
+        case 116 then parse_string(src, i + 2, acc ++ "\t")
+        case 34 then parse_string(src, i + 2, acc ++ "\"")
+        case 92 then parse_string(src, i + 2, acc ++ "\\")
+        case 47 then parse_string(src, i + 2, acc ++ "/")
+        case _ then Err("unsupported escape at {i}")
+      end
+    case _ then
+      match text.slice(src, i, i + 1)
+        case Some(c) then parse_string(src, i + 1, acc ++ c)
+        case None then Err("unterminated string")
+      end
+  end
+
+fn parse_value(src: Text, at: Int) -> Result[Parsed, Text]
+  requires at >= 0
+  decreases 2 * (text.byte_length(src) - at)
+= do
+    let i = skip_ws(src, at)
+    match byte(src, i)
+      case 110 then expect_word(src, i, "null", Null)
+      case 116 then expect_word(src, i, "true", Boolean(true))
+      case 102 then expect_word(src, i, "false", Boolean(false))
+      case 34 then do
+        let s = try parse_string(src, i + 1, "")
+        Ok(Parsed { value: Str(s.piece), next: s.next })
+      end
+      case 91 then parse_items(src, i + 1, [])
+      case 123 then parse_members(src, i + 1, [])
+      case -1 then Err("unexpected end")
+      case _ then parse_number(src, i)
+    end
+  end
+
+fn parse_items(src: Text, at: Int, items: List[Json]) -> Result[Parsed, Text]
+  requires at >= 0
+  decreases 2 * (text.byte_length(src) - at) + 1
+= do
+    let i = skip_ws(src, at)
+    if byte(src, i) == 93 and items == []
+    then Ok(Parsed { value: Arr(items), next: i + 1 })
+    else do
+      let item = try parse_value(src, i)
+      let j = skip_ws(src, item.next)
+      match byte(src, j)
+        case 44 then parse_items(src, j + 1, items ++ [item.value])
+        case 93 then Ok(Parsed { value: Arr(items ++ [item.value]), next: j + 1 })
+        case _ then Err("expected , or ] at {j}")
+      end
+    end
+  end
+
+fn parse_members(src: Text, at: Int, fields: List[Member]) -> Result[Parsed, Text]
+  requires at >= 0
+  decreases 2 * (text.byte_length(src) - at) + 1
+= do
+    let i = skip_ws(src, at)
+    if byte(src, i) == 125 and fields == []
+    then Ok(Parsed { value: Obj(fields), next: i + 1 })
+    else if byte(src, i) != 34
+    then Err("expected a key at {i}")
+    else do
+      let key = try parse_string(src, i + 1, "")
+      let colon = skip_ws(src, key.next)
+      if byte(src, colon) != 58
+      then Err("expected : at {colon}")
+      else do
+        let v = try parse_value(src, colon + 1)
+        let j = skip_ws(src, v.next)
+        let member = Member { key: key.piece, value: v.value }
+        match byte(src, j)
+          case 44 then parse_members(src, j + 1, fields ++ [member])
+          case 125 then Ok(Parsed { value: Obj(fields ++ [member]), next: j + 1 })
+          case _ then Err("expected , or \} at {j}")
+        end
+      end
+    end
+  end
+
+fn parse(src: Text) -> Result[Json, Text]
+= do
+    let p = try parse_value(src, 0)
+    let end_at = skip_ws(src, p.next)
+    if end_at == text.byte_length(src) then Ok(p.value) else Err("trailing data at {end_at}")
+  end
+
+fn quote(s: Text) -> Text
+= "\"" ++ text.replace(text.replace(text.replace(s, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n") ++ "\""
+
+fn show(j: Json) -> Text
+= match j
+    case Null then "null"
+    case Boolean(b) then "{b}"
+    case Number(n) then "{n}"
+    case Str(s) then quote(s)
+    case Arr(items) then "[" ++ text.join(list.map(items, show), ",") ++ "]"
+    case Obj(fields) then
+      "\{" ++ text.join(list.map(fields, fn (m: Member) -> Text = "{quote(m.key)}:{show(m.value)}"), ",") ++ "\}"
+  end
+
+test "round trip" = parse("\{\"a\": [1, -2, true, null], \"b\": \"x\\ny\"\}") == Ok(Obj([Member { key: "a", value: Arr([Number(1), Number(-2), Boolean(true), Null]) }, Member { key: "b", value: Str("x\ny") }]))
+
+fn main() -> Int
+  uses console, env, fs
+= match env.args()
+    case [path] then
+      match fs.read_text(path)
+        case Ok(src) then
+          match parse(src)
+            case Ok(j) then do
+              console.write_line("{text.byte_length(show(j))}")
+              0
+            end
+            case Err(why) then do
+              console.error_line(why)
+              1
+            end
+          end
+        case Err(why) then do
+          console.error_line(why)
+          1
+        end
+      end
+    case _ then do
+      console.error_line("usage: jbench file")
+      2
+    end
+  end
